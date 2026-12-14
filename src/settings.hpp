@@ -1,0 +1,30 @@
+#pragma once
+
+#include "types.hpp"
+
+#include <string>
+#include <vector>
+
+namespace sb {
+
+struct AppSettings {
+    int window_w = 1120;
+    int window_h = 700;
+    int sort_col = 0;
+    bool sort_asc = true;
+    bool compact_density = true;
+    bool use_recycle_bin = true;
+    bool quiet_batch = true;
+    int accent_preset = 0; // 0=Blue, 1=Emerald, 2=Violet, 3=Amber, 4=Rose
+};
+
+std::wstring get_app_dir();
+AppSettings load_settings();
+bool save_settings(const AppSettings& s);
+
+std::vector<HistoryEntry> load_history();
+void append_history(const std::string& action, const std::string& target, uint64_t freed_bytes, const std::string& backup_path = {});
+std::string backup_registry_key_to_file(const std::string& reg_full_path, const std::string& label);
+bool restore_registry_backup(const std::string& reg_file_path);
+
+} // namespace sb

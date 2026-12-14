@@ -312,6 +312,226 @@ void split_command_line(const std::wstring& cmd, std::wstring& exe_path, std::ws
     }
 }
 
+
+std::string to_lower_copy(std::string s) {
+    for (char& c : s) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+
+std::string unescape_vdf_path(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '\\' && i + 1 < raw.size() && raw[i + 1] == '\\') {
+            out.push_back('\\');
+            ++i;
+        } else {
+            out.push_back(raw[i]);
+        }
+    }
+    return out;
+}
+
+std::string parse_vdf_value(const std::string& text, const std::string& key) {
+    std::string pat = "\"" + key + "\"";
+    size_t pos = 0;
+    while (true) {
+        pos = text.find(pat, pos);
+        if (pos == std::string::npos) return {};
+        size_t q1 = text.find('"', pos + pat.size());
+        if (q1 == std::string::npos) return {};
+        size_t q2 = text.find('"', q1 + 1);
+        if (q2 == std::string::npos) return {};
+        return text.substr(q1 + 1, q2 - q1 - 1);
+    }
+}
+
+std::string parse_json_str_simple(const std::string& json, const std::string& key) {
+    std::string pat = "\"" + key + "\"";
+    size_t pos = json.find(pat);
+    if (pos == std::string::npos) return {};
+    pos = json.find(':', pos + pat.size());
+    if (pos == std::string::npos) return {};
+    pos = json.find('"', pos + 1);
+    if (pos == std::string::npos) return {};
+    ++pos;
+    std::string out;
+    bool esc = false;
+    for (size_t i = pos; i < json.size(); ++i) {
+        char c = json[i];
+        if (esc) {
+            out.push_back(c);
+            esc = false;
+        } else if (c == '\\') {
+            esc = true;
+        } else if (c == '"') {
+            return out;
+        } else {
+            out.push_back(c);
+        }
+    }
+    return {};
+}
+
+uint64_t parse_json_u64_simple(const std::string& json, const std::string& key) {
+    std::string pat = "\"" + key + "\"";
+    size_t pos = json.find(pat);
+    if (pos == std::string::npos) return 0;
+    pos = json.find(':', pos + pat.size());
+    if (pos == std::string::npos) return 0;
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '"')) ++pos;
+    return std::strtoull(json.c_str() + pos, nullptr, 10);
+}
+
+void enumerate_steam_and_epic_games(std::vector<InstalledApp>& out, std::unordered_set<std::string>& seen_keys) {
+    namespace fs = std::filesystem;
+
+    // Build lookup of already-known names & install dirs to avoid duplicates
+    std::unordered_set<std::string> known_names;
+    std::unordered_set<std::string> known_dirs;
+    for (const auto& a : out) {
+        known_names.insert(to_lower_copy(a.name));
+        if (!a.install_location.empty()) {
+            known_dirs.insert(to_lower_copy(a.install_location));
+        }
+    }
+
+    // 1. Steam library folders
+    std::vector<std::wstring> steam_libs;
+    HKEY steam_key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", 0, KEY_READ, &steam_key) == ERROR_SUCCESS) {
+        std::wstring steam_path = read_reg_string(steam_key, L"SteamPath");
+        RegCloseKey(steam_key);
+        if (!steam_path.empty()) {
+            for (wchar_t& c : steam_path) if (c == L'/') c = L'\\';
+            steam_libs.push_back(steam_path);
+
+            fs::path vdf_path = fs::path(steam_path) / L"steamapps" / L"libraryfolders.vdf";
+            std::ifstream ifs(vdf_path, std::ios::binary);
+            if (ifs.is_open()) {
+                std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                size_t pos = 0;
+                while (true) {
+                    pos = content.find("\"path\"", pos);
+                    if (pos == std::string::npos) break;
+                    size_t q1 = content.find('"', pos + 6);
+                    if (q1 == std::string::npos) break;
+                    size_t q2 = content.find('"', q1 + 1);
+                    if (q2 == std::string::npos) break;
+                    std::string lib = unescape_vdf_path(content.substr(q1 + 1, q2 - q1 - 1));
+                    pos = q2 + 1;
+                    if (!lib.empty()) {
+                        std::wstring wlib = utf8_to_wide(lib);
+                        if (std::find(steam_libs.begin(), steam_libs.end(), wlib) == steam_libs.end()) {
+                            steam_libs.push_back(std::move(wlib));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for (const auto& lib : steam_libs) {
+        fs::path steamapps = fs::path(lib) / L"steamapps";
+        std::error_code ec;
+        if (!fs::exists(steamapps, ec) || !fs::is_directory(steamapps, ec)) continue;
+
+        for (const auto& entry : fs::directory_iterator(steamapps, fs::directory_options::skip_permission_denied, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string fname = wide_to_utf8(entry.path().filename().wstring());
+            if (fname.rfind("appmanifest_", 0) != 0 || !fname.ends_with(".acf")) continue;
+
+            std::ifstream ifs(entry.path(), std::ios::binary);
+            if (!ifs.is_open()) continue;
+            std::string acf((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+
+            std::string appid = parse_vdf_value(acf, "appid");
+            std::string name = parse_vdf_value(acf, "name");
+            std::string installdir = parse_vdf_value(acf, "installdir");
+            std::string size_str = parse_vdf_value(acf, "SizeOnDisk");
+            if (appid.empty() || name.empty()) continue;
+
+            // Skip Steamworks Common Redistributables
+            if (appid == "228980") continue;
+
+            std::string full_dir = installdir.empty()
+                ? ""
+                : normalize_install_path(wide_to_utf8((steamapps / L"common" / utf8_to_wide(installdir)).wstring()));
+
+            if (known_names.contains(to_lower_copy(name)) ||
+                (!full_dir.empty() && known_dirs.contains(to_lower_copy(full_dir)))) {
+                continue;
+            }
+
+            InstalledApp app;
+            app.hive = RegHive::GameLauncher;
+            app.reg_subkey = "Steam\\" + appid;
+            app.id = "GAME\\Steam\\" + appid;
+            if (!seen_keys.insert(app.id).second) continue;
+
+            app.name = name;
+            app.publisher = "Steam";
+            app.install_location = full_dir;
+            app.uninstall_string = "steam://uninstall/" + appid;
+            uint64_t bytes = size_str.empty() ? 0ULL : std::strtoull(size_str.c_str(), nullptr, 10);
+            app.estimated_size_kb = bytes / 1024ULL;
+            if (!full_dir.empty()) {
+                app.is_orphan = (GetFileAttributesW(utf8_to_wide(full_dir).c_str()) == INVALID_FILE_ATTRIBUTES);
+            }
+
+            known_names.insert(to_lower_copy(app.name));
+            if (!full_dir.empty()) known_dirs.insert(to_lower_copy(full_dir));
+            out.push_back(std::move(app));
+        }
+    }
+
+    // 2. Epic Games Launcher manifests
+    fs::path epic_dir = L"C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data\\Manifests";
+    std::error_code ec;
+    if (fs::exists(epic_dir, ec) && fs::is_directory(epic_dir, ec)) {
+        for (const auto& entry : fs::directory_iterator(epic_dir, fs::directory_options::skip_permission_denied, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            if (to_lower_copy(wide_to_utf8(entry.path().extension().wstring())) != ".item") continue;
+
+            std::ifstream ifs(entry.path(), std::ios::binary);
+            if (!ifs.is_open()) continue;
+            std::string json((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+
+            std::string name = parse_json_str_simple(json, "DisplayName");
+            std::string loc = normalize_install_path(parse_json_str_simple(json, "InstallLocation"));
+            std::string app_name = parse_json_str_simple(json, "AppName");
+            uint64_t bytes = parse_json_u64_simple(json, "InstallSize");
+            if (name.empty() || app_name.empty()) continue;
+
+            if (known_names.contains(to_lower_copy(name)) ||
+                (!loc.empty() && known_dirs.contains(to_lower_copy(loc)))) {
+                continue;
+            }
+
+            InstalledApp app;
+            app.hive = RegHive::GameLauncher;
+            app.reg_subkey = "Epic\\" + app_name;
+            app.id = "GAME\\Epic\\" + app_name;
+            if (!seen_keys.insert(app.id).second) continue;
+
+            app.name = name;
+            app.publisher = "Epic Games";
+            app.install_location = loc;
+            app.estimated_size_kb = bytes / 1024ULL;
+            if (!loc.empty()) {
+                app.is_orphan = (GetFileAttributesW(utf8_to_wide(loc).c_str()) == INVALID_FILE_ATTRIBUTES);
+            }
+
+            known_names.insert(to_lower_copy(app.name));
+            if (!loc.empty()) known_dirs.insert(to_lower_copy(loc));
+            out.push_back(std::move(app));
+        }
+    }
+}
+
 std::string url_encode(const std::string& input) {
     static constexpr char hex[] = "0123456789ABCDEF";
     std::string out;
@@ -371,6 +591,7 @@ std::vector<InstalledApp> scan_installed_apps() {
     enumerate_hive(HKEY_LOCAL_MACHINE, kUninstallPath, KEY_WOW64_32KEY, RegHive::HKLM_32, apps, seen);
     enumerate_hive(HKEY_CURRENT_USER,  kUninstallPath, 0,               RegHive::HKCU,    apps, seen);
     enumerate_store_apps(apps, seen);
+    enumerate_steam_and_epic_games(apps, seen);
 
     std::sort(apps.begin(), apps.end(), [](const InstalledApp& a, const InstalledApp& b) {
         return _stricmp(a.name.c_str(), b.name.c_str()) < 0;
@@ -405,7 +626,27 @@ bool launch_uninstaller(const InstalledApp& app, bool quiet, HANDLE* out_process
         return false;
     }
 
+    if (cmd_utf8.rfind("steam://", 0) == 0) {
+        HINSTANCE res = ShellExecuteW(nullptr, L"open", utf8_to_wide(cmd_utf8).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        return reinterpret_cast<intptr_t>(res) > 32;
+    }
+
     cmd_utf8 = normalize_msi_command(cmd_utf8, quiet);
+    if (quiet && app.quiet_uninstall_string.empty()) {
+        std::string lower_cmd = to_lower_copy(cmd_utf8);
+        if (lower_cmd.find("unins000.exe") != std::string::npos || lower_cmd.find("unins001.exe") != std::string::npos) {
+            if (lower_cmd.find("/verysilent") == std::string::npos && lower_cmd.find("/silent") == std::string::npos) {
+                cmd_utf8 += " /VERYSILENT /NORESTART";
+            }
+        } else if (lower_cmd.find("msiexec") == std::string::npos &&
+                   lower_cmd.find(" /s") == std::string::npos &&
+                   lower_cmd.find(" -s") == std::string::npos &&
+                   lower_cmd.find("/quiet") == std::string::npos) {
+            if (lower_cmd.find("uninstall.exe") != std::string::npos || lower_cmd.find("uninst.exe") != std::string::npos) {
+                cmd_utf8 += " /S";
+            }
+        }
+    }
 
     std::wstring cmd = utf8_to_wide(cmd_utf8);
     STARTUPINFOW si{};

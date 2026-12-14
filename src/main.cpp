@@ -1,6 +1,7 @@
 // leebayouk
 #include "resource.hpp"
 #include "icon_cache.hpp"
+#include "settings.hpp"
 #include "ui.hpp"
 
 #include <Windows.h>
@@ -153,10 +154,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     wc.lpszClassName = L"SweepBaiWindowClass";
     RegisterClassExW(&wc);
 
+    sb::AppSettings initial_settings = sb::load_settings();
+
     HWND hwnd = CreateWindowExW(
         0, wc.lpszClassName, L"SweepBai Uninstaller",
         WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1080, 680,
+        CW_USEDEFAULT, CW_USEDEFAULT, initial_settings.window_w, initial_settings.window_h,
         nullptr, nullptr, instance, nullptr
     );
     if (!hwnd) {
@@ -194,7 +197,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     icons.init(g_d3d.device.Get(), instance);
 
     sb::AppUI ui;
+    ui.set_window_handle(hwnd);
     ui.set_icon_cache(&icons);
+    ui.load_initial_settings(initial_settings);
     ui.apply_theme(dpi_scale);
 
     ImGui_ImplWin32_Init(hwnd);
@@ -260,6 +265,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         }
     }
 
+    {
+        sb::AppSettings final_settings = ui.settings();
+        RECT rc{};
+        if (GetWindowRect(hwnd, &rc)) {
+            int w = rc.right - rc.left;
+            int h = rc.bottom - rc.top;
+            if (w >= 840 && h >= 500) {
+                final_settings.window_w = w;
+                final_settings.window_h = h;
+            }
+        }
+        sb::save_settings(final_settings);
+    }
     icons.shutdown();
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();

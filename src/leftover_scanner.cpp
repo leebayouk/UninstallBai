@@ -1,5 +1,6 @@
 #include "leftover_scanner.hpp"
 #include "registry_scanner.hpp"
+#include "settings.hpp"
 
 #include <ShlObj.h>
 #include <shellapi.h>
@@ -239,6 +240,148 @@ void scan_registry_software(
     RegCloseKey(key);
 }
 
+
+void scan_services_leftovers(
+    const std::vector<std::string>& tokens,
+    std::vector<LeftoverItem>& out,
+    std::unordered_set<std::string>& seen_regs,
+    ScanProgress& progress
+) {
+    if (progress.cancel.load()) return;
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services", 0, KEY_READ | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) {
+        return;
+    }
+
+    DWORD count = 0, max_len = 0;
+    if (RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, &count, &max_len,
+                         nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS) {
+        if (count > 4096) count = 4096;
+        std::wstring buf(max_len + 2, L'\0');
+        for (DWORD i = 0; i < count && !progress.cancel.load(); ++i) {
+            DWORD len = static_cast<DWORD>(buf.size());
+            if (RegEnumKeyExW(key, i, buf.data(), &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) continue;
+            std::wstring svc_w(buf.data(), len);
+            std::string svc_name = wide_to_utf8(svc_w);
+            if (!matches_any_token(svc_name, tokens)) continue;
+
+            // Never flag core Windows/driver services in System32
+            HKEY svc_key = nullptr;
+            bool skip = false;
+            if (RegOpenKeyExW(key, svc_w.c_str(), 0, KEY_READ | KEY_WOW64_64KEY, &svc_key) == ERROR_SUCCESS) {
+                DWORD type = 0, sz = 0;
+                if (RegQueryValueExW(svc_key, L"ImagePath", nullptr, &type, nullptr, &sz) == ERROR_SUCCESS &&
+                    (type == REG_SZ || type == REG_EXPAND_SZ) && sz >= sizeof(wchar_t)) {
+                    std::wstring img(sz / sizeof(wchar_t), L'\0');
+                    if (RegQueryValueExW(svc_key, L"ImagePath", nullptr, &type, reinterpret_cast<LPBYTE>(img.data()), &sz) == ERROR_SUCCESS) {
+                        std::string img_low = to_lower_ascii(wide_to_utf8(img));
+                        if (img_low.find("system32\\") != std::string::npos ||
+                            img_low.find("syswow64\\") != std::string::npos ||
+                            img_low.find("drivers\\") != std::string::npos) {
+                            skip = true;
+                        }
+                    }
+                }
+                RegCloseKey(svc_key);
+            }
+            if (skip) continue;
+
+            std::string id = "service\\" + to_lower_ascii(svc_name);
+            if (!seen_regs.insert(id).second) continue;
+
+            LeftoverItem item;
+            item.kind = LeftoverKind::Service;
+            item.path = svc_name;
+            item.detail = "Windows Service";
+            item.reg_root = HKEY_LOCAL_MACHINE;
+            item.reg_view = KEY_WOW64_64KEY;
+            item.selected = false; // Unchecked by default for safety
+            out.push_back(std::move(item));
+            progress.found_count.fetch_add(1);
+        }
+    }
+    RegCloseKey(key);
+}
+
+void scan_scheduled_tasks_leftovers(
+    const std::vector<std::string>& tokens,
+    std::vector<LeftoverItem>& out,
+    std::unordered_set<std::string>& seen_paths,
+    ScanProgress& progress
+) {
+    if (progress.cancel.load()) return;
+    fs::path tasks_root = L"C:\\Windows\\System32\\Tasks";
+    std::error_code ec;
+    if (!fs::exists(tasks_root, ec) || !fs::is_directory(tasks_root, ec)) return;
+
+    for (const auto& entry : fs::directory_iterator(tasks_root, fs::directory_options::skip_permission_denied, ec)) {
+        if (progress.cancel.load()) break;
+        std::string name = wide_to_utf8(entry.path().filename().wstring());
+        if (to_lower_ascii(name) == "microsoft") continue;
+
+        if (entry.is_regular_file(ec)) {
+            if (!matches_any_token(name, tokens)) continue;
+            std::string task_name = "\\" + name;
+            if (!seen_paths.insert("task\\" + to_lower_ascii(task_name)).second) continue;
+
+            LeftoverItem item;
+            item.kind = LeftoverKind::ScheduledTask;
+            item.path = task_name;
+            item.detail = "Scheduled Task";
+            item.selected = false; // Unchecked by default for safety
+            out.push_back(std::move(item));
+            progress.found_count.fetch_add(1);
+        } else if (entry.is_directory(ec) && matches_any_token(name, tokens)) {
+            for (const auto& sub : fs::directory_iterator(entry.path(), fs::directory_options::skip_permission_denied, ec)) {
+                if (!sub.is_regular_file(ec)) continue;
+                std::string task_name = "\\" + name + "\\" + wide_to_utf8(sub.path().filename().wstring());
+                if (!seen_paths.insert("task\\" + to_lower_ascii(task_name)).second) continue;
+
+                LeftoverItem item;
+                item.kind = LeftoverKind::ScheduledTask;
+                item.path = task_name;
+                item.detail = "Scheduled Task";
+                item.selected = false;
+                out.push_back(std::move(item));
+                progress.found_count.fetch_add(1);
+            }
+        }
+    }
+}
+
+bool delete_windows_service(const std::string& service_name) {
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!scm) return false;
+    SC_HANDLE svc = OpenServiceW(scm, utf8_to_wide(service_name).c_str(), SERVICE_STOP | DELETE);
+    bool ok = false;
+    if (svc) {
+        SERVICE_STATUS st{};
+        ControlService(svc, SERVICE_CONTROL_STOP, &st);
+        ok = (DeleteService(svc) != FALSE);
+        CloseServiceHandle(svc);
+    }
+    CloseServiceHandle(scm);
+    return ok;
+}
+
+bool delete_scheduled_task(const std::string& task_name) {
+    std::wstring cmd = L"schtasks.exe /Delete /TN \"" + utf8_to_wide(task_name) + L"\" /F";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+    WaitForSingleObject(pi.hProcess, 4000);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code == 0;
+}
+
 bool delete_path_shell(std::wstring path, bool recycle) {
     while (path.size() > 3 && (path.back() == L'\\' || path.back() == L'/')) {
         path.pop_back();
@@ -356,6 +499,9 @@ std::vector<LeftoverItem> scan_leftovers(
     scan_registry_software(HKEY_LOCAL_MACHINE, L"SOFTWARE", KEY_WOW64_64KEY, "HKLM\\SOFTWARE", tokens, results, seen_regs, progress);
     progress.fraction.store(0.97f);
     scan_registry_software(HKEY_LOCAL_MACHINE, L"SOFTWARE", KEY_WOW64_32KEY, "HKLM\\SOFTWARE (32-bit)", tokens, results, seen_regs, progress);
+    progress.fraction.store(0.98f);
+    scan_services_leftovers(tokens, results, seen_regs, progress);
+    scan_scheduled_tasks_leftovers(tokens, results, seen_paths, progress);
 
     progress.fraction.store(1.0f);
     return results;
@@ -367,7 +513,29 @@ CleanReport delete_leftovers(const std::vector<LeftoverItem>& items, bool use_re
     for (const auto& item : items) {
         if (!item.selected) continue;
 
-        if (item.kind == LeftoverKind::RegistryKey) {
+        if (item.kind == LeftoverKind::Service) {
+            std::string reg_full = "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\" + item.path;
+            std::string bkp = backup_registry_key_to_file(reg_full, "svc_" + item.path);
+            if (!bkp.empty() && report.backup_reg_path.empty()) report.backup_reg_path = bkp;
+            if (delete_windows_service(item.path)) {
+                ++report.deleted_count;
+            } else {
+                ++report.failed_count;
+                report.errors.push_back("Service delete failed (try Admin): " + item.path);
+            }
+        } else if (item.kind == LeftoverKind::ScheduledTask) {
+            if (delete_scheduled_task(item.path)) {
+                ++report.deleted_count;
+            } else {
+                ++report.failed_count;
+                report.errors.push_back("Task delete failed (try Admin): " + item.path);
+            }
+        } else if (item.kind == LeftoverKind::RegistryKey) {
+            std::string hive_str = (item.reg_root == HKEY_CURRENT_USER) ? "HKEY_CURRENT_USER" : "HKEY_LOCAL_MACHINE";
+            std::string reg_full = hive_str + "\\" + item.path;
+            std::string bkp = backup_registry_key_to_file(reg_full, "reg_backup");
+            if (!bkp.empty() && report.backup_reg_path.empty()) report.backup_reg_path = bkp;
+
             std::wstring wsub = utf8_to_wide(item.path);
             HKEY parent = nullptr;
             size_t slash = wsub.rfind(L'\\');

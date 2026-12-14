@@ -30,8 +30,10 @@ target_include_directories(imgui_d3d11 PUBLIC
 
 add_executable(SweepBai WIN32
     src/main.cpp
+    src/settings.cpp
     src/registry_scanner.cpp
     src/leftover_scanner.cpp
+    src/system_tools.cpp
     src/updater.cpp
     src/icon_cache.cpp
     src/size_scanner.cpp
@@ -47,11 +49,14 @@ target_link_libraries(SweepBai PRIVATE
     advapi32
     shell32
     ole32
+    uuid
     shlwapi
     uxtheme
     winhttp
     bcrypt
     gdi32
+    wintrust
+    crypt32
 )
 
 target_compile_definitions(SweepBai PRIVATE
