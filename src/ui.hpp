@@ -29,18 +29,20 @@ private:
     void start_update_download();
     void poll_async_tasks();
     void rebuild_filtered_indices();
+    void handle_shortcuts();
     void start_uninstall(const InstalledApp& app, bool quiet);
     void start_batch_uninstall();
     void start_leftover_scan(const InstalledApp& app, bool include_uninstall_key);
     void push_toast(const std::string& msg, const ImVec4& accent);
     int count_batch_selected() const;
 
-    void draw_top_bar(float dt);
+    void draw_top_bar();
     void draw_update_banner(float dt);
     bool draw_filter_bar(float dt);
-    void draw_app_table(float dt, float drawer_width, float batch_bar_height);
-    void draw_details_drawer(float dt, float drawer_width, float batch_bar_height);
-    void draw_batch_bar(float dt, float batch_bar_height);
+    void draw_app_table(float dt, float drawer_width, float bottom_reserve);
+    void draw_details_drawer(float drawer_width, float bottom_reserve);
+    void draw_batch_bar(float batch_bar_height);
+    void draw_status_bar();
     void draw_leftover_modal(float dt);
     void draw_about_modal();
     void draw_toasts(float dt);
@@ -50,6 +52,7 @@ private:
     std::string selected_id_;
 
     char search_buf_[128]{};
+    bool focus_search_ = false;
     AppFilter filter_ = AppFilter::All;
     SortColumn sort_col_ = SortColumn::Name;
     bool sort_asc_ = true;
@@ -96,6 +99,7 @@ private:
     std::vector<Toast> toasts_;
 
     uint64_t shown_size_kb_ = 0;
+    uint64_t max_shown_size_kb_ = 1;
     int orphan_count_ = 0;
     int store_count_ = 0;
 };

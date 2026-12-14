@@ -103,8 +103,8 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
-            mmi->ptMinTrackSize.x = 920;
-            mmi->ptMinTrackSize.y = 560;
+            mmi->ptMinTrackSize.x = 840;
+            mmi->ptMinTrackSize.y = 500;
             return 0;
         }
         case WM_SIZE:
@@ -155,7 +155,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     HWND hwnd = CreateWindowExW(
         0, wc.lpszClassName, L"SweepBai Uninstaller",
         WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1240, 760,
+        CW_USEDEFAULT, CW_USEDEFAULT, 1080, 680,
         nullptr, nullptr, instance, nullptr
     );
     if (!hwnd) {
@@ -184,7 +184,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     float dpi_scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
     if (dpi_scale < 1.0f) dpi_scale = 1.0f;
 
-    ImFont* font = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 16.5f * dpi_scale);
+    ImFont* font = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 15.5f * dpi_scale);
     if (!font) {
         io.Fonts->AddFontDefault();
     }
@@ -235,7 +235,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         bool animating = ui.render(dt);
 
         ImGui::Render();
-        constexpr float clear_color[4] = { 0.055f, 0.063f, 0.082f, 1.0f };
+        constexpr float clear_color[4] = { 0.047f, 0.055f, 0.075f, 1.0f };
         ID3D11RenderTargetView* rtv = g_d3d.rtv.Get();
         g_d3d.context->OMSetRenderTargets(1, &rtv, nullptr);
         g_d3d.context->ClearRenderTargetView(rtv, clear_color);
