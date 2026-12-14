@@ -3,6 +3,7 @@
 #include "anim.hpp"
 #include "icon_cache.hpp"
 #include "leftover_scanner.hpp"
+#include "power_tools.hpp"
 #include "settings.hpp"
 #include "size_scanner.hpp"
 #include "system_tools.hpp"
@@ -21,6 +22,8 @@ namespace sb {
 enum class WorkspaceTab {
     Apps,
     Startup,
+    Extensions,
+    Snapshots,
     JunkSweep,
     History
 };
@@ -34,6 +37,7 @@ public:
     void set_icon_cache(IconCache* icons) { icons_ = icons; }
     void load_initial_settings(const AppSettings& s);
     const AppSettings& settings() const { return settings_; }
+    void handle_dropped_file(const std::wstring& path);
 
     void apply_theme(float dpi_scale);
     bool render(float dt);
@@ -44,24 +48,34 @@ private:
         None,
         Uninstall,
         QuietUninstall,
-        ForceRemove
+        ForceRemove,
+        WingetUninstall
     };
 
     void persist_settings();
     void refresh_apps_async();
     void refresh_startup_async();
+    void refresh_extensions_async();
     void refresh_history();
     void start_junk_scan();
+    void start_winget_check();
+    void start_snapshot_capture(bool is_compare);
     void check_updates_async(bool user_initiated);
     void start_update_download();
     void poll_async_tasks();
     void poll_hunter_mode();
+    void apply_target_to_selection(const HunterTarget& tgt, const char* source_label);
     void rebuild_filtered_indices();
     void handle_shortcuts();
 
+    void toggle_app_protected(InstalledApp& app);
+    void sync_note_buffer(const std::string& app_id);
     void request_uninstall(const InstalledApp& app, bool quiet);
+    void request_winget_uninstall(const InstalledApp& app);
     void request_force_remove(const InstalledApp& app);
     void execute_uninstall(const InstalledApp& app, bool quiet);
+    void execute_winget_uninstall(const InstalledApp& app);
+    void start_winget_upgrade(const InstalledApp& app);
     void start_batch_uninstall();
     void start_leftover_scan(const InstalledApp& app, bool include_uninstall_key);
     void start_signature_check(const InstalledApp& app);
@@ -76,15 +90,19 @@ private:
     void draw_hunter_banner();
     void draw_update_banner(float dt);
     bool draw_filter_bar(float dt);
+    void draw_drive_and_storage_bar();
     void draw_app_table(float dt, float drawer_width, float bottom_reserve);
     void draw_details_drawer(float drawer_width, float bottom_reserve);
     void draw_batch_bar(float batch_bar_height);
     void draw_startup_view(float bottom_reserve);
+    void draw_extensions_view(float bottom_reserve);
+    void draw_snapshots_view(float bottom_reserve);
     void draw_junk_view(float dt, float bottom_reserve);
     void draw_history_view(float bottom_reserve);
     void draw_status_bar();
 
     void draw_proc_blocker_modal();
+    void draw_reboot_queue_modal();
     void draw_leftover_modal(float dt);
     void draw_settings_modal();
     void draw_about_modal();
@@ -100,12 +118,18 @@ private:
 
     std::vector<InstalledApp> apps_;
     std::vector<int> filtered_indices_;
+    std::vector<char> available_drives_;
+    char drive_filter_ = 0; // 0 = All Drives
     std::string selected_id_;
     InstalledApp hunter_portable_app_;
     bool has_hunter_portable_ = false;
 
     char search_buf_[128]{};
     bool focus_search_ = false;
+    char note_buf_[256]{};
+    std::string note_synced_id_;
+    char custom_dir_buf_[260]{};
+
     AppFilter filter_ = AppFilter::All;
     SortColumn sort_col_ = SortColumn::Name;
     bool sort_asc_ = true;
@@ -119,6 +143,25 @@ private:
     std::future<std::vector<StartupItem>> startup_future_;
     bool is_scanning_startup_ = false;
     bool startup_loaded_ = false;
+
+    // Browser Extensions state
+    std::vector<BrowserExtension> extensions_;
+    std::future<std::vector<BrowserExtension>> ext_future_;
+    bool is_scanning_ext_ = false;
+    bool ext_loaded_ = false;
+
+    // Pre/Post Install Snapshot state
+    SystemSnapshot baseline_snap_;
+    std::vector<LeftoverItem> snap_diff_items_;
+    std::future<SystemSnapshot> snap_future_;
+    bool is_capturing_snap_ = false;
+    bool snap_is_compare_ = false;
+
+    // WinGet upgrades state
+    std::future<std::vector<WingetUpgradeInfo>> winget_future_;
+    std::string winget_err_;
+    bool is_checking_winget_ = false;
+    int winget_updates_found_ = 0;
 
     // Junk Sweeper state
     JunkScanProgress junk_progress_;
@@ -136,6 +179,10 @@ private:
     InstalledApp pending_action_app_;
     PendingActionKind pending_action_kind_ = PendingActionKind::None;
     std::vector<RunningProcInfo> blocking_procs_;
+
+    // Delete-on-reboot modal state
+    bool reboot_modal_open_ = false;
+    std::vector<std::string> locked_delete_paths_;
 
     // Hunter mode state
     bool hunter_active_ = false;
@@ -189,6 +236,7 @@ private:
     int orphan_count_ = 0;
     int store_count_ = 0;
     int game_count_ = 0;
+    int portable_count_ = 0;
 };
 
 } // namespace sb

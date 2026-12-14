@@ -74,20 +74,37 @@ AppSettings load_settings() {
 
     std::string line;
     while (std::getline(ifs, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
         std::string k = line.substr(0, eq);
         std::string v = line.substr(eq + 1);
-        while (!v.empty() && (v.back() == '\r' || v.back() == ' ')) v.pop_back();
 
-        if (k == "window_w")        s.window_w = std::clamp(std::atoi(v.c_str()), 860, 3840);
-        else if (k == "window_h")   s.window_h = std::clamp(std::atoi(v.c_str()), 520, 2160);
-        else if (k == "sort_col")   s.sort_col = std::clamp(std::atoi(v.c_str()), 0, 3);
-        else if (k == "sort_asc")   s.sort_asc = (v != "0");
-        else if (k == "compact")    s.compact_density = (v != "0");
-        else if (k == "recycle")    s.use_recycle_bin = (v != "0");
-        else if (k == "quiet_batch") s.quiet_batch = (v != "0");
-        else if (k == "accent")     s.accent_preset = std::clamp(std::atoi(v.c_str()), 0, 4);
+        if (k == "window_w")             s.window_w = std::clamp(std::atoi(v.c_str()), 860, 3840);
+        else if (k == "window_h")        s.window_h = std::clamp(std::atoi(v.c_str()), 520, 2160);
+        else if (k == "sort_col")        s.sort_col = std::clamp(std::atoi(v.c_str()), 0, 3);
+        else if (k == "sort_asc")        s.sort_asc = (v != "0");
+        else if (k == "compact")         s.compact_density = (v != "0");
+        else if (k == "recycle")         s.use_recycle_bin = (v != "0");
+        else if (k == "quiet_batch")     s.quiet_batch = (v != "0");
+        else if (k == "dblclick_uninst") s.double_click_uninstall = (v == "1");
+        else if (k == "accent")          s.accent_preset = std::clamp(std::atoi(v.c_str()), 0, 4);
+        else if (k == "protected" && !v.empty()) {
+            s.protected_ids.insert(v);
+        } else if (k == "portable_dir" && !v.empty()) {
+            if (std::find(s.custom_portable_dirs.begin(), s.custom_portable_dirs.end(), v) == s.custom_portable_dirs.end()) {
+                s.custom_portable_dirs.push_back(v);
+            }
+        } else if (k == "note") {
+            size_t tab = v.find('\t');
+            if (tab != std::string::npos && tab > 0) {
+                std::string id = v.substr(0, tab);
+                std::string text = v.substr(tab + 1);
+                if (!text.empty()) {
+                    s.app_notes[id] = text;
+                }
+            }
+        }
     }
     return s;
 }
@@ -102,7 +119,20 @@ bool save_settings(const AppSettings& s) {
         << "compact=" << (s.compact_density ? 1 : 0) << "\n"
         << "recycle=" << (s.use_recycle_bin ? 1 : 0) << "\n"
         << "quiet_batch=" << (s.quiet_batch ? 1 : 0) << "\n"
+        << "dblclick_uninst=" << (s.double_click_uninstall ? 1 : 0) << "\n"
         << "accent=" << s.accent_preset << "\n";
+
+    for (const auto& pid : s.protected_ids) {
+        if (!pid.empty()) ofs << "protected=" << sanitize_field(pid) << "\n";
+    }
+    for (const auto& dir : s.custom_portable_dirs) {
+        if (!dir.empty()) ofs << "portable_dir=" << sanitize_field(dir) << "\n";
+    }
+    for (const auto& [id, note] : s.app_notes) {
+        if (!id.empty() && !note.empty()) {
+            ofs << "note=" << sanitize_field(id) << "\t" << sanitize_field(note) << "\n";
+        }
+    }
     return ofs.good();
 }
 

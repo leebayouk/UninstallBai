@@ -34,6 +34,7 @@ add_executable(SweepBai WIN32
     src/registry_scanner.cpp
     src/leftover_scanner.cpp
     src/system_tools.cpp
+    src/power_tools.cpp
     src/updater.cpp
     src/icon_cache.cpp
     src/size_scanner.cpp

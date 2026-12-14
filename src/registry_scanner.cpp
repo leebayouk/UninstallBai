@@ -532,6 +532,100 @@ void enumerate_steam_and_epic_games(std::vector<InstalledApp>& out, std::unorder
     }
 }
 
+
+char extract_drive_letter(const std::string& path) {
+    if (path.size() >= 2 && path[1] == ':' && std::isalpha(static_cast<unsigned char>(path[0]))) {
+        return static_cast<char>(std::toupper(static_cast<unsigned char>(path[0])));
+    }
+    return 0;
+}
+
+void enumerate_portable_apps(
+    const std::vector<std::string>& custom_dirs,
+    std::vector<InstalledApp>& out,
+    std::unordered_set<std::string>& seen_keys
+) {
+    namespace fs = std::filesystem;
+
+    std::unordered_set<std::string> known_dirs;
+    for (const auto& a : out) {
+        if (!a.install_location.empty()) {
+            known_dirs.insert(to_lower_copy(a.install_location));
+        }
+    }
+
+    std::vector<fs::path> roots;
+    roots.push_back(L"C:\\Tools");
+    roots.push_back(L"C:\\Portable");
+    roots.push_back(L"D:\\Tools");
+    roots.push_back(L"D:\\Portable");
+
+    PWSTR local_app = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local_app)) && local_app) {
+        roots.push_back(fs::path(local_app) / L"Programs");
+        CoTaskMemFree(local_app);
+    }
+
+    for (const std::string& cdir : custom_dirs) {
+        if (!cdir.empty()) roots.push_back(fs::path(utf8_to_wide(cdir)));
+    }
+
+    std::error_code ec;
+    for (const auto& root : roots) {
+        if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) continue;
+        for (const auto& entry : fs::directory_iterator(root, fs::directory_options::skip_permission_denied, ec)) {
+            DWORD attr = GetFileAttributesW(entry.path().c_str());
+            if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+
+            if (entry.is_directory(ec)) {
+                std::string dir_str = normalize_install_path(wide_to_utf8(entry.path().wstring()));
+                std::string dir_low = to_lower_copy(dir_str);
+                if (known_dirs.contains(dir_low)) continue;
+
+                // Look for a primary executable inside the folder
+                std::string primary_exe;
+                for (const auto& sub : fs::directory_iterator(entry.path(), fs::directory_options::skip_permission_denied, ec)) {
+                    if (!sub.is_regular_file(ec)) continue;
+                    std::string ext = to_lower_copy(wide_to_utf8(sub.path().extension().wstring()));
+                    if (ext != ".exe") continue;
+                    std::string fn_low = to_lower_copy(wide_to_utf8(sub.path().filename().wstring()));
+                    if (fn_low.find("unins") != std::string::npos || fn_low.find("crash") != std::string::npos) continue;
+                    primary_exe = wide_to_utf8(sub.path().wstring());
+                    break;
+                }
+                if (primary_exe.empty()) continue;
+
+                InstalledApp app;
+                app.hive = RegHive::Portable;
+                app.id = "PORTABLE\\" + dir_low;
+                if (!seen_keys.insert(app.id).second) continue;
+
+                app.name = wide_to_utf8(entry.path().filename().wstring());
+                app.publisher = "Portable App";
+                app.install_location = dir_str;
+                app.display_icon = primary_exe;
+                app.drive_letter = extract_drive_letter(dir_str);
+                known_dirs.insert(dir_low);
+                out.push_back(std::move(app));
+            }
+        }
+    }
+}
+
+std::string json_escape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        if (c == '"') out += "\\\"";
+        else if (c == '\\') out += "\\\\";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c == '\t') out += "\\t";
+        else if (c >= 0x20) out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+
 std::string url_encode(const std::string& input) {
     static constexpr char hex[] = "0123456789ABCDEF";
     std::string out;
@@ -581,9 +675,9 @@ std::wstring utf8_to_wide(const std::string& s) {
     return out;
 }
 
-std::vector<InstalledApp> scan_installed_apps() {
+std::vector<InstalledApp> scan_installed_apps(const std::vector<std::string>& custom_portable_dirs) {
     std::vector<InstalledApp> apps;
-    apps.reserve(320);
+    apps.reserve(360);
     std::unordered_set<std::string> seen;
 
     constexpr const wchar_t* kUninstallPath = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
@@ -592,6 +686,19 @@ std::vector<InstalledApp> scan_installed_apps() {
     enumerate_hive(HKEY_CURRENT_USER,  kUninstallPath, 0,               RegHive::HKCU,    apps, seen);
     enumerate_store_apps(apps, seen);
     enumerate_steam_and_epic_games(apps, seen);
+    enumerate_portable_apps(custom_portable_dirs, apps, seen);
+
+    for (auto& a : apps) {
+        if (a.drive_letter == 0) {
+            a.drive_letter = extract_drive_letter(a.install_location);
+            if (a.drive_letter == 0) a.drive_letter = extract_drive_letter(a.display_icon);
+            if (a.drive_letter == 0) {
+                std::string u = a.uninstall_string;
+                if (!u.empty() && u.front() == '"') u.erase(u.begin());
+                a.drive_letter = extract_drive_letter(u);
+            }
+        }
+    }
 
     std::sort(apps.begin(), apps.end(), [](const InstalledApp& a, const InstalledApp& b) {
         return _stricmp(a.name.c_str(), b.name.c_str()) < 0;
@@ -726,6 +833,26 @@ bool search_app_online(const InstalledApp& app) {
     return open_url("https://www.google.com/search?q=" + url_encode(app.name + " " + app.publisher));
 }
 
+bool export_apps_csv_to_path(const std::vector<InstalledApp>& apps, const std::string& path_utf8) {
+    std::ofstream ofs{ std::filesystem::path(utf8_to_wide(path_utf8)), std::ios::binary | std::ios::trunc };
+    if (!ofs.is_open()) return false;
+
+    ofs << "\xEF\xBB\xBF";
+    ofs << "Name,Version,Publisher,Type,Drive,SizeKB,InstallDate,InstallLocation\r\n";
+    for (const auto& a : apps) {
+        std::string drv = a.drive_letter ? (std::string(1, a.drive_letter) + ":") : "";
+        ofs << csv_escape(a.name) << ","
+            << csv_escape(a.version) << ","
+            << csv_escape(a.publisher) << ","
+            << csv_escape(a.hive_label()) << ","
+            << csv_escape(drv) << ","
+            << a.estimated_size_kb << ","
+            << csv_escape(format_install_date(a.install_date)) << ","
+            << csv_escape(a.install_location) << "\r\n";
+    }
+    return ofs.good();
+}
+
 bool export_apps_csv(const std::vector<InstalledApp>& apps, std::string& out_path) {
     PWSTR desktop = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &desktop)) || !desktop) {
@@ -735,21 +862,46 @@ bool export_apps_csv(const std::vector<InstalledApp>& apps, std::string& out_pat
     CoTaskMemFree(desktop);
 
     out_path = wide_to_utf8(wpath);
-    std::ofstream ofs(std::filesystem::path(wpath), std::ios::binary | std::ios::trunc);
-    if (!ofs.is_open()) return false;
+    return export_apps_csv_to_path(apps, out_path);
+}
 
-    ofs << "\xEF\xBB\xBF";
-    ofs << "Name,Version,Publisher,Type,SizeKB,InstallDate,InstallLocation\r\n";
-    for (const auto& a : apps) {
-        ofs << csv_escape(a.name) << ","
-            << csv_escape(a.version) << ","
-            << csv_escape(a.publisher) << ","
-            << csv_escape(a.hive_label()) << ","
-            << a.estimated_size_kb << ","
-            << csv_escape(format_install_date(a.install_date)) << ","
-            << csv_escape(a.install_location) << "\r\n";
+std::string format_apps_json(const std::vector<InstalledApp>& apps) {
+    std::string out = "[\n";
+    for (size_t i = 0; i < apps.size(); ++i) {
+        const auto& a = apps[i];
+        std::string drv = a.drive_letter ? (std::string(1, a.drive_letter) + ":") : "";
+        out += "  {";
+        out += "\"name\":\"" + json_escape(a.name) + "\",";
+        out += "\"version\":\"" + json_escape(a.version) + "\",";
+        out += "\"publisher\":\"" + json_escape(a.publisher) + "\",";
+        out += "\"type\":\"" + json_escape(a.hive_label()) + "\",";
+        out += "\"drive\":\"" + json_escape(drv) + "\",";
+        out += "\"size_kb\":" + std::to_string(a.estimated_size_kb) + ",";
+        out += "\"install_date\":\"" + json_escape(format_install_date(a.install_date)) + "\",";
+        out += "\"install_location\":\"" + json_escape(a.install_location) + "\"";
+        out += (i + 1 < apps.size()) ? "},\n" : "}\n";
     }
+    out += "]";
+    return out;
+}
+
+bool export_apps_json(const std::vector<InstalledApp>& apps, const std::string& path_utf8) {
+    std::ofstream ofs{ std::filesystem::path(utf8_to_wide(path_utf8)), std::ios::binary | std::ios::trunc };
+    if (!ofs.is_open()) return false;
+    ofs << format_apps_json(apps);
     return ofs.good();
+}
+
+bool export_apps_json_desktop(const std::vector<InstalledApp>& apps, std::string& out_path) {
+    PWSTR desktop = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &desktop)) || !desktop) {
+        return false;
+    }
+    std::wstring wpath = std::wstring(desktop) + L"\\SweepBai_Apps.json";
+    CoTaskMemFree(desktop);
+
+    out_path = wide_to_utf8(wpath);
+    return export_apps_json(apps, out_path);
 }
 
 std::string format_size_bytes(uint64_t bytes) {

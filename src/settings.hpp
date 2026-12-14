@@ -3,19 +3,25 @@
 #include "types.hpp"
 
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace sb {
 
 struct AppSettings {
-    int window_w = 1120;
-    int window_h = 700;
+    int window_w = 1140;
+    int window_h = 720;
     int sort_col = 0;
     bool sort_asc = true;
     bool compact_density = true;
     bool use_recycle_bin = true;
     bool quiet_batch = true;
+    bool double_click_uninstall = false;
     int accent_preset = 0; // 0=Blue, 1=Emerald, 2=Violet, 3=Amber, 4=Rose
+    std::unordered_set<std::string> protected_ids;
+    std::unordered_map<std::string, std::string> app_notes;
+    std::vector<std::string> custom_portable_dirs;
 };
 
 std::wstring get_app_dir();

@@ -109,13 +109,18 @@ std::vector<std::string> build_search_tokens(const InstalledApp& app) {
     return tokens;
 }
 
-bool matches_any_token(const std::string& candidate_name, const std::vector<std::string>& tokens) {
+int match_token_confidence(const std::string& candidate_name, const std::vector<std::string>& tokens) {
     std::string lower = to_lower_ascii(candidate_name);
+    int best = 0;
     for (const std::string& tok : tokens) {
-        if (lower == tok) return true;
-        if (tok.size() >= 6 && lower.find(tok) != std::string::npos) return true;
+        if (lower == tok) return 2;
+        if (tok.size() >= 6 && lower.find(tok) != std::string::npos) best = 1;
     }
-    return false;
+    return best;
+}
+
+bool matches_any_token(const std::string& candidate_name, const std::vector<std::string>& tokens) {
+    return match_token_confidence(candidate_name, tokens) > 0;
 }
 
 uint64_t compute_directory_size(const fs::path& dir, int max_files = 8000) {
@@ -174,13 +179,15 @@ void scan_directory_level(
         if (is_protected_path(entry.path().wstring())) continue;
 
         std::string name = wide_to_utf8(entry.path().filename().wstring());
-        if (!matches_any_token(name, tokens)) continue;
+        int conf = match_token_confidence(name, tokens);
+        if (conf == 0) continue;
 
         std::string full_path = wide_to_utf8(entry.path().wstring());
         std::string key = to_lower_ascii(full_path);
         if (!seen_paths.insert(key).second) continue;
 
         LeftoverItem item;
+        item.confidence = (conf == 2) ? LeftoverConfidence::High : LeftoverConfidence::Medium;
         item.path = full_path;
         item.detail = label;
         if (entry.is_directory(ec)) {
@@ -222,13 +229,15 @@ void scan_registry_software(
                 continue;
             }
             std::string sub_utf8 = wide_to_utf8(std::wstring(buf.data(), len));
-            if (!matches_any_token(sub_utf8, tokens)) continue;
+            int conf = match_token_confidence(sub_utf8, tokens);
+            if (conf == 0) continue;
 
             std::string full = hive_prefix + "\\" + sub_utf8;
             if (!seen_keys.insert(to_lower_ascii(full)).second) continue;
 
             LeftoverItem item;
             item.kind = LeftoverKind::RegistryKey;
+            item.confidence = (conf == 2) ? LeftoverConfidence::High : LeftoverConfidence::Medium;
             item.path = wide_to_utf8(base_subkey) + "\\" + sub_utf8;
             item.detail = hive_prefix;
             item.reg_root = root;
@@ -291,6 +300,7 @@ void scan_services_leftovers(
 
             LeftoverItem item;
             item.kind = LeftoverKind::Service;
+            item.confidence = LeftoverConfidence::Low;
             item.path = svc_name;
             item.detail = "Windows Service";
             item.reg_root = HKEY_LOCAL_MACHINE;
@@ -326,6 +336,7 @@ void scan_scheduled_tasks_leftovers(
 
             LeftoverItem item;
             item.kind = LeftoverKind::ScheduledTask;
+            item.confidence = LeftoverConfidence::Low;
             item.path = task_name;
             item.detail = "Scheduled Task";
             item.selected = false; // Unchecked by default for safety
@@ -339,6 +350,7 @@ void scan_scheduled_tasks_leftovers(
 
                 LeftoverItem item;
                 item.kind = LeftoverKind::ScheduledTask;
+            item.confidence = LeftoverConfidence::Low;
                 item.path = task_name;
                 item.detail = "Scheduled Task";
                 item.selected = false;
@@ -423,6 +435,7 @@ std::vector<LeftoverItem> scan_leftovers(
             item.kind = fs::is_directory(wloc, ec) ? LeftoverKind::Directory : LeftoverKind::File;
             item.path = app.install_location;
             item.detail = "Install Directory";
+            item.confidence = LeftoverConfidence::High;
             item.size_bytes = (item.kind == LeftoverKind::Directory)
                 ? compute_directory_size(wloc)
                 : fs::file_size(wloc, ec);
@@ -436,6 +449,7 @@ std::vector<LeftoverItem> scan_leftovers(
     if (include_uninstall_key && !app.reg_subkey.empty() && app.hive != RegHive::StoreAppX) {
         LeftoverItem reg_item;
         reg_item.kind = LeftoverKind::RegistryKey;
+        reg_item.confidence = LeftoverConfidence::High;
         switch (app.hive) {
             case RegHive::HKLM_64:
                 reg_item.reg_root = HKEY_LOCAL_MACHINE;
@@ -575,7 +589,8 @@ CleanReport delete_leftovers(const std::vector<LeftoverItem>& items, bool use_re
                 report.freed_bytes += item.size_bytes;
             } else {
                 ++report.failed_count;
-                report.errors.push_back("File delete failed: " + item.path);
+                report.failed_file_paths.push_back(item.path);
+                report.errors.push_back("File delete failed (locked?): " + item.path);
             }
         }
     }

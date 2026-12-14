@@ -1,6 +1,7 @@
 // leebayouk
-#include "resource.hpp"
 #include "icon_cache.hpp"
+#include "power_tools.hpp"
+#include "resource.hpp"
 #include "settings.hpp"
 #include "ui.hpp"
 
@@ -8,6 +9,7 @@
 #include <d3d11.h>
 #include <dwmapi.h>
 #include <dxgi1_4.h>
+#include <shellapi.h>
 #include <wrl/client.h>
 
 #include <imgui.h>
@@ -15,6 +17,7 @@
 #include <imgui_impl_win32.h>
 
 #include <chrono>
+#include <string>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -89,13 +92,12 @@ struct D3DContext {
         HRESULT hr = swap_chain->ResizeBuffers(0, pending_w, pending_h, DXGI_FORMAT_UNKNOWN, 0);
         pending_w = 0;
         pending_h = 0;
-        if (SUCCEEDED(hr)) {
-            create_rtv();
-        }
+        if (SUCCEEDED(hr)) create_rtv();
     }
 };
 
 D3DContext g_d3d;
+std::wstring g_pending_drop_path;
 
 LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) {
@@ -105,8 +107,17 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
-            mmi->ptMinTrackSize.x = 840;
-            mmi->ptMinTrackSize.y = 500;
+            mmi->ptMinTrackSize.x = 880;
+            mmi->ptMinTrackSize.y = 520;
+            return 0;
+        }
+        case WM_DROPFILES: {
+            HDROP drop = reinterpret_cast<HDROP>(wp);
+            wchar_t path_buf[MAX_PATH]{};
+            if (DragQueryFileW(drop, 0, path_buf, MAX_PATH) > 0) {
+                g_pending_drop_path = path_buf;
+            }
+            DragFinish(drop);
             return 0;
         }
         case WM_SIZE:
@@ -131,8 +142,15 @@ void enable_dark_titlebar(HWND hwnd) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+
+    int cli_exit = 0;
+    if (sb::try_run_cli(cli_exit)) {
+        CoUninitialize();
+        return cli_exit;
+    }
+
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     HICON icon_big = static_cast<HICON>(LoadImageW(
         instance, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
@@ -168,6 +186,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     }
 
     enable_dark_titlebar(hwnd);
+    DragAcceptFiles(hwnd, TRUE);
 
     if (!g_d3d.create(hwnd)) {
         DestroyWindow(hwnd);
@@ -220,6 +239,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
             idle_frames = 0;
         }
         if (!running || ui.should_quit()) break;
+
+        if (!g_pending_drop_path.empty()) {
+            std::wstring dropped = std::move(g_pending_drop_path);
+            g_pending_drop_path.clear();
+            ui.handle_dropped_file(dropped);
+            idle_frames = 0;
+        }
 
         if (g_d3d.occluded && g_d3d.swap_chain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) {
             Sleep(16);
