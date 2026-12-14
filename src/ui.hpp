@@ -3,6 +3,7 @@
 #include "anim.hpp"
 #include "icon_cache.hpp"
 #include "leftover_scanner.hpp"
+#include "size_scanner.hpp"
 #include "types.hpp"
 #include "updater.hpp"
 
@@ -61,6 +62,7 @@ private:
     bool sort_asc_ = true;
 
     std::future<std::vector<InstalledApp>> refresh_future_;
+    SizeScanner size_scanner_;
     bool is_refreshing_ = false;
 
     HANDLE active_uninstall_proc_ = nullptr;

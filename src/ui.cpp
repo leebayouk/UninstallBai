@@ -93,6 +93,7 @@ AppUI::AppUI() {
 }
 
 AppUI::~AppUI() {
+    size_scanner_.stop();
     scan_progress_.cancel.store(true);
     update_dl_progress_.cancel.store(true);
     if (active_uninstall_proc_) {
@@ -294,6 +295,40 @@ void AppUI::poll_async_tasks() {
             if (a.hive == RegHive::StoreAppX) ++store_count_;
         }
         rebuild_filtered_indices();
+        size_scanner_.start(apps_);
+    }
+
+    {
+        std::vector<SizeResult> size_updates;
+        if (size_scanner_.poll_results(size_updates)) {
+            std::unordered_map<std::string, uint64_t> by_id;
+            by_id.reserve(size_updates.size());
+            for (const auto& r : size_updates) {
+                by_id[r.id] = r.size_kb;
+            }
+            bool any_updated = false;
+            for (auto& a : apps_) {
+                auto it = by_id.find(a.id);
+                if (it != by_id.end() && it->second > 0) {
+                    a.estimated_size_kb = it->second;
+                    a.size_from_disk = true;
+                    any_updated = true;
+                }
+            }
+            if (any_updated) {
+                if (sort_col_ == SortColumn::Size || filter_ == AppFilter::Large) {
+                    rebuild_filtered_indices();
+                } else {
+                    shown_size_kb_ = 0;
+                    max_shown_size_kb_ = 1;
+                    for (int idx : filtered_indices_) {
+                        uint64_t kb = apps_[idx].estimated_size_kb;
+                        shown_size_kb_ += kb;
+                        if (kb > max_shown_size_kb_) max_shown_size_kb_ = kb;
+                    }
+                }
+            }
+        }
     }
 
     if (is_checking_updates_ && update_check_future_.valid() &&
@@ -1011,7 +1046,7 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
         meta_cell("Type", sel->hive_label());
 
         ImGui::TableNextRow();
-        meta_cell("Size", format_size_kb(sel->estimated_size_kb));
+        meta_cell(sel->size_from_disk ? "Size (disk)" : "Size", format_size_kb(sel->estimated_size_kb));
         meta_cell("Installed", format_install_date(sel->install_date));
         ImGui::EndTable();
     }
@@ -1075,9 +1110,21 @@ void AppUI::draw_status_bar() {
     ImGui::Spacing();
     ImGui::TextColored(kTextDim, "Ctrl+F Search  |  F5 Refresh  |  Del Uninstall  |  Right-click row for actions");
 
-    const char* right_txt = is_refreshing_ ? "Scanning registry..." :
-                            (active_uninstall_proc_ ? "Uninstaller active..." : "Ready");
-    ImVec4 right_col = (is_refreshing_ || active_uninstall_proc_) ? kAccent : kTextDim;
+    char size_status[64]{};
+    const char* right_txt = "Ready";
+    ImVec4 right_col = kTextDim;
+    if (is_refreshing_) {
+        right_txt = "Scanning registry...";
+        right_col = kAccent;
+    } else if (active_uninstall_proc_) {
+        right_txt = "Uninstaller active...";
+        right_col = kAccent;
+    } else if (size_scanner_.is_running()) {
+        std::snprintf(size_status, sizeof(size_status), "Sizing folders (%d/%d)...",
+                      size_scanner_.completed_count(), size_scanner_.total_count());
+        right_txt = size_status;
+        right_col = kAccent;
+    }
     float rw = ImGui::CalcTextSize(right_txt).x;
     float rx = ImGui::GetWindowWidth() - rw - 14.0f;
     if (rx > 420.0f) {

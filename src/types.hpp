@@ -32,6 +32,7 @@ struct InstalledApp {
     bool is_windows_installer = false;
     bool is_orphan = false;
     bool selected_batch = false;
+    bool size_from_disk = false;
 
     std::string hive_label() const {
         switch (hive) {

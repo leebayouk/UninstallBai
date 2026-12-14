@@ -34,6 +34,7 @@ add_executable(SweepBai WIN32
     src/leftover_scanner.cpp
     src/updater.cpp
     src/icon_cache.cpp
+    src/size_scanner.cpp
     src/ui.cpp
     assets/sweepbai.rc
 )
