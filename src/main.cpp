@@ -1,5 +1,6 @@
 // leebayouk
 #include "resource.hpp"
+#include "icon_cache.hpp"
 #include "ui.hpp"
 
 #include <Windows.h>
@@ -189,7 +190,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         io.Fonts->AddFontDefault();
     }
 
+    sb::IconCache icons;
+    icons.init(g_d3d.device.Get(), instance);
+
     sb::AppUI ui;
+    ui.set_icon_cache(&icons);
     ui.apply_theme(dpi_scale);
 
     ImGui_ImplWin32_Init(hwnd);
@@ -255,6 +260,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         }
     }
 
+    icons.shutdown();
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();

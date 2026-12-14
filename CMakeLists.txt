@@ -33,6 +33,7 @@ add_executable(SweepBai WIN32
     src/registry_scanner.cpp
     src/leftover_scanner.cpp
     src/updater.cpp
+    src/icon_cache.cpp
     src/ui.cpp
     assets/sweepbai.rc
 )
@@ -49,6 +50,7 @@ target_link_libraries(SweepBai PRIVATE
     uxtheme
     winhttp
     bcrypt
+    gdi32
 )
 
 target_compile_definitions(SweepBai PRIVATE

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "anim.hpp"
+#include "icon_cache.hpp"
 #include "leftover_scanner.hpp"
 #include "types.hpp"
 #include "updater.hpp"
@@ -19,6 +20,7 @@ public:
     AppUI();
     ~AppUI();
 
+    void set_icon_cache(IconCache* icons) { icons_ = icons; }
     void apply_theme(float dpi_scale);
     bool render(float dt);
     bool should_quit() const { return should_quit_; }
@@ -47,6 +49,7 @@ private:
     void draw_about_modal();
     void draw_toasts(float dt);
 
+    IconCache* icons_ = nullptr;
     std::vector<InstalledApp> apps_;
     std::vector<int> filtered_indices_;
     std::string selected_id_;

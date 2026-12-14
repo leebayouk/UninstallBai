@@ -286,6 +286,7 @@ void AppUI::poll_async_tasks() {
         apps_ = refresh_future_.get();
         is_refreshing_ = false;
         row_hover_anim_.clear();
+        if (icons_) icons_->clear_entries();
         orphan_count_ = 0;
         store_count_ = 0;
         for (const auto& a : apps_) {
@@ -422,6 +423,7 @@ void AppUI::rebuild_filtered_indices() {
 }
 
 bool AppUI::render(float dt) {
+    if (icons_) icons_->begin_frame();
     poll_async_tasks();
     handle_shortcuts();
 
@@ -499,6 +501,7 @@ bool AppUI::render(float dt) {
         }
     }
 
+    if (icons_ && icons_->has_pending_loads()) animating = true;
     return animating;
 }
 
@@ -507,7 +510,14 @@ void AppUI::draw_top_bar() {
     float emblem_sz = std::max(20.0f, frame_h - 2.0f);
     ImVec2 emb_pos = ImGui::GetCursorScreenPos();
     emb_pos.y += (frame_h - emblem_sz) * 0.5f;
-    draw_app_emblem(ImGui::GetWindowDrawList(), emb_pos, emblem_sz);
+    ImTextureID brand_tex = icons_ ? icons_->brand_icon() : static_cast<ImTextureID>(0);
+    if (brand_tex != static_cast<ImTextureID>(0)) {
+        ImGui::GetWindowDrawList()->AddImage(
+            brand_tex, emb_pos, ImVec2(emb_pos.x + emblem_sz, emb_pos.y + emblem_sz)
+        );
+    } else {
+        draw_app_emblem(ImGui::GetWindowDrawList(), emb_pos, emblem_sz);
+    }
     ImGui::Dummy(ImVec2(emblem_sz, frame_h));
 
     ImGui::SameLine(0.0f, 8.0f);
@@ -780,7 +790,7 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                 ImGui::TableNextColumn();
                 ImGui::Checkbox("##chk", &app.selected_batch);
 
-                // Column 1: Program name + selectable + hover accent + badge
+                // Column 1: App icon + Program name + selectable + hover accent + badge
                 ImGui::TableNextColumn();
                 ImVec2 cell_pos = ImGui::GetCursorScreenPos();
                 float col_w = ImGui::GetColumnWidth();
@@ -790,8 +800,7 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                     ImGuiSelectableFlags_SpanAllColumns |
                     ImGuiSelectableFlags_AllowOverlap;
 
-                std::string row_label = app.name + "##row";
-                if (ImGui::Selectable(row_label.c_str(), is_selected, sel_flags, ImVec2(0.0f, row_item_h))) {
+                if (ImGui::Selectable("##row", is_selected, sel_flags, ImVec2(0.0f, row_item_h))) {
                     selected_id_ = is_selected ? "" : app.id;
                 }
 
@@ -811,14 +820,37 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                     );
                 }
 
+                const float icon_sz = std::max(16.0f, row_item_h - 6.0f);
+                const float icon_x = cell_pos.x + 6.0f;
+                const float icon_y = cell_pos.y + (row_item_h - icon_sz) * 0.5f;
+                ImTextureID app_tex = icons_ ? icons_->get_app_icon(app) : static_cast<ImTextureID>(0);
+                if (app_tex != static_cast<ImTextureID>(0)) {
+                    dl->AddImage(app_tex, ImVec2(icon_x, icon_y), ImVec2(icon_x + icon_sz, icon_y + icon_sz));
+                }
+
+                const float text_x = icon_x + icon_sz + 8.0f;
+                ImVec2 name_sz = ImGui::CalcTextSize(app.name.c_str());
+                const float text_y = cell_pos.y + (row_item_h - name_sz.y) * 0.5f;
+
+                float badge_reserve = 4.0f;
+                const char* badge_text = nullptr;
+                ImVec4 badge_col = kAccent;
+                ImVec2 badge_sz(0.0f, 0.0f);
                 if (app.is_orphan || app.hive == RegHive::StoreAppX) {
-                    const char* badge_text = app.is_orphan ? "ORPHAN" : "STORE";
-                    ImVec4 badge_col = app.is_orphan ? kDanger : kPurple;
-                    ImVec2 name_sz = ImGui::CalcTextSize(app.name.c_str());
-                    ImVec2 badge_sz = calc_badge_size(badge_text);
-                    float badge_x = cell_pos.x + name_sz.x + 8.0f;
-                    float max_badge_x = cell_pos.x + col_w - badge_sz.x - 4.0f;
-                    if (badge_x <= max_badge_x) {
+                    badge_text = app.is_orphan ? "ORPHAN" : "STORE";
+                    badge_col = app.is_orphan ? kDanger : kPurple;
+                    badge_sz = calc_badge_size(badge_text);
+                    badge_reserve = badge_sz.x + 12.0f;
+                }
+
+                const float max_text_x = cell_pos.x + col_w - badge_reserve;
+                dl->PushClipRect(ImVec2(text_x, cell_pos.y), ImVec2(std::max(text_x, max_text_x), cell_pos.y + row_item_h), true);
+                dl->AddText(ImVec2(text_x, text_y), color_to_u32(kTextPrimary), app.name.c_str());
+                dl->PopClipRect();
+
+                if (badge_text) {
+                    float badge_x = std::min(text_x + name_sz.x + 8.0f, cell_pos.x + col_w - badge_sz.x - 4.0f);
+                    if (badge_x > text_x + 24.0f) {
                         float badge_y = cell_pos.y + (row_item_h - badge_sz.y) * 0.5f;
                         draw_pill_badge_at(dl, ImVec2(badge_x, badge_y), badge_text, badge_col);
                     }
@@ -915,9 +947,16 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
         return;
     }
 
-    // Header row with close button
+    // Header row with app icon and close button
+    ImTextureID sel_tex = icons_ ? icons_->get_app_icon(*sel) : static_cast<ImTextureID>(0);
+    if (sel_tex != static_cast<ImTextureID>(0)) {
+        ImVec2 ip = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddImage(sel_tex, ip, ImVec2(ip.x + 32.0f, ip.y + 32.0f));
+        ImGui::Dummy(ImVec2(32.0f, 32.0f));
+        ImGui::SameLine(0.0f, 10.0f);
+    }
     float avail_w = ImGui::GetContentRegionAvail().x;
-    ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + avail_w - 28.0f);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + std::max(60.0f, avail_w - 28.0f));
     ImGui::TextColored(kTextPrimary, "%s", sel->name.c_str());
     ImGui::PopTextWrapPos();
 
@@ -1150,7 +1189,12 @@ void AppUI::draw_about_modal() {
 
     if (ImGui::BeginPopupModal("About SweepBai", &about_modal_open_, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse)) {
         ImVec2 emb_pos = ImGui::GetCursorScreenPos();
-        draw_app_emblem(ImGui::GetWindowDrawList(), emb_pos, 44.0f);
+        ImTextureID brand_tex = icons_ ? icons_->brand_icon() : static_cast<ImTextureID>(0);
+        if (brand_tex != static_cast<ImTextureID>(0)) {
+            ImGui::GetWindowDrawList()->AddImage(brand_tex, emb_pos, ImVec2(emb_pos.x + 44.0f, emb_pos.y + 44.0f));
+        } else {
+            draw_app_emblem(ImGui::GetWindowDrawList(), emb_pos, 44.0f);
+        }
         ImGui::Dummy(ImVec2(44.0f, 44.0f));
 
         ImGui::SameLine(0.0f, 12.0f);
