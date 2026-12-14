@@ -1,0 +1,99 @@
+#pragma once
+
+#include <Windows.h>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace sb {
+
+enum class RegHive {
+    HKLM_64,
+    HKLM_32,
+    HKCU,
+    StoreAppX
+};
+
+struct InstalledApp {
+    std::string id;
+    std::string name;
+    std::string version;
+    std::string publisher;
+    std::string install_date;
+    std::string install_location;
+    std::string uninstall_string;
+    std::string quiet_uninstall_string;
+    std::string display_icon;
+    std::string reg_subkey;
+    std::string appx_package_full_name;
+    RegHive hive = RegHive::HKLM_64;
+    uint64_t estimated_size_kb = 0;
+    bool is_system_component = false;
+    bool is_windows_installer = false;
+    bool is_orphan = false;
+    bool selected_batch = false;
+
+    std::string hive_label() const {
+        switch (hive) {
+            case RegHive::HKLM_64:   return "64-bit";
+            case RegHive::HKLM_32:   return "32-bit";
+            case RegHive::HKCU:      return "User";
+            case RegHive::StoreAppX: return "Store";
+        }
+        return "Unknown";
+    }
+
+    std::string full_reg_path() const {
+        switch (hive) {
+            case RegHive::HKLM_64:
+                return "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + reg_subkey;
+            case RegHive::HKLM_32:
+                return "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + reg_subkey;
+            case RegHive::HKCU:
+                return "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + reg_subkey;
+            case RegHive::StoreAppX:
+                return "AppX: " + appx_package_full_name;
+        }
+        return reg_subkey;
+    }
+};
+
+enum class LeftoverKind {
+    Directory,
+    File,
+    RegistryKey
+};
+
+struct LeftoverItem {
+    LeftoverKind kind = LeftoverKind::Directory;
+    std::string path;
+    std::string detail;
+    HKEY reg_root = nullptr;
+    REGSAM reg_view = 0;
+    uint64_t size_bytes = 0;
+    bool selected = true;
+};
+
+enum class AppFilter {
+    All,
+    Store,
+    Large,
+    Orphans,
+    System
+};
+
+enum class SortColumn {
+    Name,
+    Publisher,
+    Size,
+    Date
+};
+
+struct CleanReport {
+    int deleted_count = 0;
+    int failed_count = 0;
+    uint64_t freed_bytes = 0;
+    std::vector<std::string> errors;
+};
+
+} // namespace sb

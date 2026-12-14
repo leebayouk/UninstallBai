@@ -1,0 +1,254 @@
+// leebayouk
+#include "ui.hpp"
+
+#include <Windows.h>
+#include <d3d11.h>
+#include <dwmapi.h>
+#include <dxgi1_4.h>
+#include <wrl/client.h>
+
+#include <imgui.h>
+#include <imgui_impl_dx11.h>
+#include <imgui_impl_win32.h>
+
+#include <chrono>
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
+
+using Microsoft::WRL::ComPtr;
+
+namespace {
+
+struct D3DContext {
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<IDXGISwapChain1> swap_chain;
+    ComPtr<ID3D11RenderTargetView> rtv;
+    UINT pending_w = 0;
+    UINT pending_h = 0;
+    bool occluded = false;
+
+    bool create(HWND hwnd) {
+        D3D_FEATURE_LEVEL level{};
+        const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0 };
+
+        HRESULT hr = D3D11CreateDevice(
+            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            levels, 2, D3D11_SDK_VERSION,
+            &device, &level, &context
+        );
+        if (FAILED(hr)) {
+            hr = D3D11CreateDevice(
+                nullptr, D3D_DRIVER_TYPE_WARP, nullptr,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                levels, 2, D3D11_SDK_VERSION,
+                &device, &level, &context
+            );
+            if (FAILED(hr)) return false;
+        }
+
+        ComPtr<IDXGIDevice> dxgi_device;
+        ComPtr<IDXGIAdapter> adapter;
+        ComPtr<IDXGIFactory2> factory;
+        if (FAILED(device.As(&dxgi_device)) ||
+            FAILED(dxgi_device->GetAdapter(&adapter)) ||
+            FAILED(adapter->GetParent(IID_PPV_ARGS(&factory)))) {
+            return false;
+        }
+
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = 2;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+
+        if (FAILED(factory->CreateSwapChainForHwnd(device.Get(), hwnd, &desc, nullptr, nullptr, &swap_chain))) {
+            return false;
+        }
+
+        factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+        return create_rtv();
+    }
+
+    bool create_rtv() {
+        ComPtr<ID3D11Texture2D> back_buffer;
+        if (FAILED(swap_chain->GetBuffer(0, IID_PPV_ARGS(&back_buffer)))) {
+            return false;
+        }
+        return SUCCEEDED(device->CreateRenderTargetView(back_buffer.Get(), nullptr, &rtv));
+    }
+
+    void resize_if_needed() {
+        if (pending_w == 0 || pending_h == 0) return;
+        rtv.Reset();
+        HRESULT hr = swap_chain->ResizeBuffers(0, pending_w, pending_h, DXGI_FORMAT_UNKNOWN, 0);
+        pending_w = 0;
+        pending_h = 0;
+        if (SUCCEEDED(hr)) {
+            create_rtv();
+        }
+    }
+};
+
+D3DContext g_d3d;
+
+LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) {
+        return TRUE;
+    }
+
+    switch (msg) {
+        case WM_GETMINMAXINFO: {
+            auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
+            mmi->ptMinTrackSize.x = 880;
+            mmi->ptMinTrackSize.y = 560;
+            return 0;
+        }
+        case WM_SIZE:
+            if (wp != SIZE_MINIMIZED) {
+                g_d3d.pending_w = LOWORD(lp);
+                g_d3d.pending_h = HIWORD(lp);
+            }
+            return 0;
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void enable_dark_titlebar(HWND hwnd) {
+    BOOL dark = TRUE;
+    constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
+    DwmSetWindowAttribute(hwnd, kDwmwaUseImmersiveDarkMode, &dark, sizeof(dark));
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.style = CS_CLASSDC;
+    wc.lpfnWndProc = wnd_proc;
+    wc.hInstance = instance;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = L"SweepBaiWindowClass";
+    RegisterClassExW(&wc);
+
+    HWND hwnd = CreateWindowExW(
+        0, wc.lpszClassName, L"SweepBai Uninstaller",
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 1220, 760,
+        nullptr, nullptr, instance, nullptr
+    );
+    if (!hwnd) {
+        CoUninitialize();
+        return 1;
+    }
+
+    enable_dark_titlebar(hwnd);
+
+    if (!g_d3d.create(hwnd)) {
+        DestroyWindow(hwnd);
+        UnregisterClassW(wc.lpszClassName, instance);
+        CoUninitialize();
+        return 1;
+    }
+
+    ShowWindow(hwnd, show_cmd);
+    UpdateWindow(hwnd);
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+
+    float dpi_scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+    if (dpi_scale < 1.0f) dpi_scale = 1.0f;
+
+    ImFont* font = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 16.5f * dpi_scale);
+    if (!font) {
+        io.Fonts->AddFontDefault();
+    }
+
+    sb::AppUI ui;
+    ui.apply_theme(dpi_scale);
+
+    ImGui_ImplWin32_Init(hwnd);
+    ImGui_ImplDX11_Init(g_d3d.device.Get(), g_d3d.context.Get());
+
+    auto last_time = std::chrono::steady_clock::now();
+    bool running = true;
+    int idle_frames = 0;
+
+    while (running) {
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0U, 0U, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+            if (msg.message == WM_QUIT) {
+                running = false;
+            }
+            idle_frames = 0;
+        }
+        if (!running || ui.should_quit()) break;
+
+        if (g_d3d.occluded && g_d3d.swap_chain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) {
+            Sleep(16);
+            continue;
+        }
+        g_d3d.occluded = false;
+
+        g_d3d.resize_if_needed();
+        if (!g_d3d.rtv) {
+            Sleep(16);
+            continue;
+        }
+
+        auto now = std::chrono::steady_clock::now();
+        float dt = std::chrono::duration<float>(now - last_time).count();
+        last_time = now;
+        if (dt > 0.05f) dt = 0.05f;
+
+        ImGui_ImplDX11_NewFrame();
+        ImGui_ImplWin32_NewFrame();
+        ImGui::NewFrame();
+
+        bool animating = ui.render(dt);
+
+        ImGui::Render();
+        constexpr float clear_color[4] = { 0.055f, 0.063f, 0.082f, 1.0f };
+        ID3D11RenderTargetView* rtv = g_d3d.rtv.Get();
+        g_d3d.context->OMSetRenderTargets(1, &rtv, nullptr);
+        g_d3d.context->ClearRenderTargetView(rtv, clear_color);
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+
+        HRESULT hr = g_d3d.swap_chain->Present(1, 0);
+        g_d3d.occluded = (hr == DXGI_STATUS_OCCLUDED);
+
+        if (animating) {
+            idle_frames = 0;
+        } else {
+            ++idle_frames;
+            if (idle_frames > 10) {
+                MsgWaitForMultipleObjects(0, nullptr, FALSE, 120, QS_ALLINPUT);
+                last_time = std::chrono::steady_clock::now();
+            }
+        }
+    }
+
+    ImGui_ImplDX11_Shutdown();
+    ImGui_ImplWin32_Shutdown();
+    ImGui::DestroyContext();
+
+    DestroyWindow(hwnd);
+    UnregisterClassW(wc.lpszClassName, instance);
+    CoUninitialize();
+    return 0;
+}

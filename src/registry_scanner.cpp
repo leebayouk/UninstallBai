@@ -1,0 +1,530 @@
+#include "registry_scanner.hpp"
+
+#include <ShlObj.h>
+#include <shellapi.h>
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <unordered_set>
+
+namespace sb {
+
+namespace {
+
+struct ScopedRegKey {
+    HKEY handle = nullptr;
+    ScopedRegKey() = default;
+    explicit ScopedRegKey(HKEY k) : handle(k) {}
+    ~ScopedRegKey() {
+        if (handle) {
+            RegCloseKey(handle);
+        }
+    }
+    ScopedRegKey(const ScopedRegKey&) = delete;
+    ScopedRegKey& operator=(const ScopedRegKey&) = delete;
+};
+
+std::wstring read_reg_string(HKEY key, const wchar_t* value_name) {
+    DWORD type = 0;
+    DWORD size = 0;
+    if (RegQueryValueExW(key, value_name, nullptr, &type, nullptr, &size) != ERROR_SUCCESS) {
+        return {};
+    }
+    if ((type != REG_SZ && type != REG_EXPAND_SZ) || size < sizeof(wchar_t)) {
+        return {};
+    }
+
+    std::wstring buf(size / sizeof(wchar_t), L'\0');
+    if (RegQueryValueExW(key, value_name, nullptr, &type, reinterpret_cast<LPBYTE>(buf.data()), &size) != ERROR_SUCCESS) {
+        return {};
+    }
+
+    while (!buf.empty() && buf.back() == L'\0') {
+        buf.pop_back();
+    }
+
+    if (type == REG_EXPAND_SZ && !buf.empty()) {
+        DWORD needed = ExpandEnvironmentStringsW(buf.c_str(), nullptr, 0);
+        if (needed > 1) {
+            std::wstring expanded(needed, L'\0');
+            if (ExpandEnvironmentStringsW(buf.c_str(), expanded.data(), needed) > 0) {
+                while (!expanded.empty() && expanded.back() == L'\0') {
+                    expanded.pop_back();
+                }
+                return expanded;
+            }
+        }
+    }
+    return buf;
+}
+
+DWORD read_reg_dword(HKEY key, const wchar_t* value_name, DWORD fallback = 0) {
+    DWORD type = 0;
+    DWORD value = fallback;
+    DWORD size = sizeof(DWORD);
+    if (RegQueryValueExW(key, value_name, nullptr, &type, reinterpret_cast<LPBYTE>(&value), &size) != ERROR_SUCCESS) {
+        return fallback;
+    }
+    return (type == REG_DWORD) ? value : fallback;
+}
+
+std::string normalize_install_path(std::string p) {
+    while (!p.empty() && (p.front() == '"' || p.front() == ' ')) {
+        p.erase(p.begin());
+    }
+    while (!p.empty() && (p.back() == '"' || p.back() == ' ')) {
+        p.pop_back();
+    }
+    // Strip trailing slashes except for drive root (e.g. C:\)
+    while (p.size() > 3 && (p.back() == '\\' || p.back() == '/')) {
+        p.pop_back();
+    }
+    return p;
+}
+
+void enumerate_hive(
+    HKEY root,
+    const wchar_t* subkey_path,
+    REGSAM sam_flags,
+    RegHive hive_tag,
+    std::vector<InstalledApp>& out,
+    std::unordered_set<std::string>& seen_keys
+) {
+    HKEY raw_root = nullptr;
+    if (RegOpenKeyExW(root, subkey_path, 0, KEY_READ | sam_flags, &raw_root) != ERROR_SUCCESS) {
+        return;
+    }
+    ScopedRegKey uninstall_root(raw_root);
+
+    DWORD subkey_count = 0;
+    DWORD max_subkey_len = 0;
+    if (RegQueryInfoKeyW(
+            uninstall_root.handle, nullptr, nullptr, nullptr,
+            &subkey_count, &max_subkey_len,
+            nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+        return;
+    }
+
+    if (subkey_count > 16384) {
+        subkey_count = 16384;
+    }
+
+    std::wstring name_buf(max_subkey_len + 2, L'\0');
+    for (DWORD i = 0; i < subkey_count; ++i) {
+        DWORD name_len = static_cast<DWORD>(name_buf.size());
+        if (RegEnumKeyExW(uninstall_root.handle, i, name_buf.data(), &name_len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+            continue;
+        }
+
+        std::wstring subkey_name(name_buf.data(), name_len);
+        HKEY raw_item = nullptr;
+        if (RegOpenKeyExW(uninstall_root.handle, subkey_name.c_str(), 0, KEY_READ | sam_flags, &raw_item) != ERROR_SUCCESS) {
+            continue;
+        }
+        ScopedRegKey item_key(raw_item);
+
+        std::wstring display_name = read_reg_string(item_key.handle, L"DisplayName");
+        if (display_name.empty()) {
+            continue;
+        }
+
+        std::wstring uninstall_str = read_reg_string(item_key.handle, L"UninstallString");
+        std::wstring quiet_uninstall = read_reg_string(item_key.handle, L"QuietUninstallString");
+        std::wstring parent_key = read_reg_string(item_key.handle, L"ParentKeyName");
+
+        bool sys_comp = read_reg_dword(item_key.handle, L"SystemComponent", 0) != 0;
+        if (uninstall_str.empty() && quiet_uninstall.empty() && !sys_comp) {
+            continue;
+        }
+        if (!parent_key.empty()) {
+            sys_comp = true;
+        }
+
+        InstalledApp app;
+        app.hive = hive_tag;
+        app.reg_subkey = wide_to_utf8(subkey_name);
+        app.id = app.full_reg_path();
+        if (!seen_keys.insert(app.id).second) {
+            continue;
+        }
+
+        app.name = wide_to_utf8(display_name);
+        app.version = wide_to_utf8(read_reg_string(item_key.handle, L"DisplayVersion"));
+        app.publisher = wide_to_utf8(read_reg_string(item_key.handle, L"Publisher"));
+        app.install_date = wide_to_utf8(read_reg_string(item_key.handle, L"InstallDate"));
+        app.install_location = normalize_install_path(wide_to_utf8(read_reg_string(item_key.handle, L"InstallLocation")));
+        app.uninstall_string = wide_to_utf8(uninstall_str);
+        app.quiet_uninstall_string = wide_to_utf8(quiet_uninstall);
+        app.display_icon = wide_to_utf8(read_reg_string(item_key.handle, L"DisplayIcon"));
+        app.estimated_size_kb = read_reg_dword(item_key.handle, L"EstimatedSize", 0);
+        app.is_system_component = sys_comp;
+        app.is_windows_installer = read_reg_dword(item_key.handle, L"WindowsInstaller", 0) != 0;
+
+        if (!app.install_location.empty()) {
+            std::wstring wloc = utf8_to_wide(app.install_location);
+            DWORD attr = GetFileAttributesW(wloc.c_str());
+            app.is_orphan = (attr == INVALID_FILE_ATTRIBUTES);
+        }
+
+        out.push_back(std::move(app));
+    }
+}
+
+void enumerate_store_apps(std::vector<InstalledApp>& out, std::unordered_set<std::string>& seen_keys) {
+    constexpr const wchar_t* kAppxPath =
+        L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages";
+
+    HKEY raw_root = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kAppxPath, 0, KEY_READ, &raw_root) != ERROR_SUCCESS) {
+        return;
+    }
+    ScopedRegKey root(raw_root);
+
+    DWORD count = 0;
+    DWORD max_len = 0;
+    if (RegQueryInfoKeyW(root.handle, nullptr, nullptr, nullptr, &count, &max_len,
+                         nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+        return;
+    }
+    if (count > 4096) count = 4096;
+
+    std::wstring buf(max_len + 2, L'\0');
+    for (DWORD i = 0; i < count; ++i) {
+        DWORD len = static_cast<DWORD>(buf.size());
+        if (RegEnumKeyExW(root.handle, i, buf.data(), &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+            continue;
+        }
+        std::wstring pkg_full(buf.data(), len);
+        HKEY raw_pkg = nullptr;
+        if (RegOpenKeyExW(root.handle, pkg_full.c_str(), 0, KEY_READ, &raw_pkg) != ERROR_SUCCESS) {
+            continue;
+        }
+        ScopedRegKey pkg_key(raw_pkg);
+
+        std::wstring display = read_reg_string(pkg_key.handle, L"DisplayName");
+        std::wstring root_folder = read_reg_string(pkg_key.handle, L"PackageRootFolder");
+        if (display.empty() ||
+            display.rfind(L"@{", 0) == 0 ||
+            display.rfind(L"ms-resource:", 0) == 0) {
+            size_t u = pkg_full.find(L'_');
+            display = (u != std::wstring::npos) ? pkg_full.substr(0, u) : pkg_full;
+        }
+
+        std::string full_utf8 = wide_to_utf8(pkg_full);
+        if (full_utf8.find("Microsoft.VCLibs") != std::string::npos ||
+            full_utf8.find("Microsoft.NET.Native") != std::string::npos ||
+            full_utf8.find("Microsoft.UI.Xaml") != std::string::npos ||
+            full_utf8.find("Microsoft.WindowsAppRuntime") != std::string::npos) {
+            continue;
+        }
+
+        InstalledApp app;
+        app.hive = RegHive::StoreAppX;
+        app.appx_package_full_name = full_utf8;
+        app.id = "APPX\\" + full_utf8;
+        if (!seen_keys.insert(app.id).second) {
+            continue;
+        }
+
+        app.name = wide_to_utf8(display);
+        app.publisher = "Microsoft Store / AppX";
+        app.install_location = normalize_install_path(wide_to_utf8(root_folder));
+
+        size_t u1 = full_utf8.find('_');
+        if (u1 != std::string::npos) {
+            size_t u2 = full_utf8.find('_', u1 + 1);
+            if (u2 != std::string::npos && u2 > u1 + 1) {
+                app.version = full_utf8.substr(u1 + 1, u2 - u1 - 1);
+            }
+        }
+
+        out.push_back(std::move(app));
+    }
+}
+
+std::string normalize_msi_command(std::string cmd, bool quiet) {
+    std::string lower = cmd;
+    for (char& c : lower) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    if (lower.find("msiexec") != std::string::npos) {
+        size_t pos = lower.find("/i");
+        if (pos == std::string::npos) pos = lower.find("-i");
+        if (pos != std::string::npos) {
+            cmd[pos + 1] = 'X';
+        }
+        if (quiet && lower.find("/q") == std::string::npos && lower.find("-q") == std::string::npos) {
+            cmd += " /qn";
+        }
+    }
+    return cmd;
+}
+
+void split_command_line(const std::wstring& cmd, std::wstring& exe_path, std::wstring& args) {
+    exe_path.clear();
+    args.clear();
+    if (cmd.empty()) return;
+
+    if (cmd.front() == L'"') {
+        size_t end_q = cmd.find(L'"', 1);
+        if (end_q != std::wstring::npos) {
+            exe_path = cmd.substr(1, end_q - 1);
+            if (end_q + 1 < cmd.size()) {
+                args = cmd.substr(end_q + 1);
+                while (!args.empty() && args.front() == L' ') args.erase(args.begin());
+            }
+            return;
+        }
+    }
+
+    // Handle unquoted paths containing spaces by locating ".exe"
+    std::wstring lower = cmd;
+    for (wchar_t& c : lower) {
+        c = static_cast<wchar_t>(towlower(c));
+    }
+    size_t exe_pos = lower.find(L".exe");
+    if (exe_pos != std::wstring::npos) {
+        size_t split_at = exe_pos + 4;
+        exe_path = cmd.substr(0, split_at);
+        if (split_at < cmd.size()) {
+            args = cmd.substr(split_at);
+            while (!args.empty() && args.front() == L' ') args.erase(args.begin());
+        }
+        return;
+    }
+
+    size_t sp = cmd.find(L' ');
+    if (sp != std::wstring::npos) {
+        exe_path = cmd.substr(0, sp);
+        args = cmd.substr(sp + 1);
+    } else {
+        exe_path = cmd;
+    }
+}
+
+std::string url_encode(const std::string& input) {
+    static constexpr char hex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(input.size() * 2);
+    for (unsigned char c : input) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+            out.push_back(static_cast<char>(c));
+        } else if (c == ' ') {
+            out.push_back('+');
+        } else {
+            out.push_back('%');
+            out.push_back(hex[c >> 4]);
+            out.push_back(hex[c & 0x0F]);
+        }
+    }
+    return out;
+}
+
+std::string csv_escape(const std::string& s) {
+    std::string out = "\"";
+    for (char c : s) {
+        if (c == '"') out += "\"\"";
+        else out.push_back(c);
+    }
+    out.push_back('"');
+    return out;
+}
+
+} // namespace
+
+std::string wide_to_utf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return {};
+    std::string out(len, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
+    return out;
+}
+
+std::wstring utf8_to_wide(const std::string& s) {
+    if (s.empty()) return {};
+    int len = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (len <= 0) return {};
+    std::wstring out(len, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), len);
+    return out;
+}
+
+std::vector<InstalledApp> scan_installed_apps() {
+    std::vector<InstalledApp> apps;
+    apps.reserve(320);
+    std::unordered_set<std::string> seen;
+
+    constexpr const wchar_t* kUninstallPath = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+    enumerate_hive(HKEY_LOCAL_MACHINE, kUninstallPath, KEY_WOW64_64KEY, RegHive::HKLM_64, apps, seen);
+    enumerate_hive(HKEY_LOCAL_MACHINE, kUninstallPath, KEY_WOW64_32KEY, RegHive::HKLM_32, apps, seen);
+    enumerate_hive(HKEY_CURRENT_USER,  kUninstallPath, 0,               RegHive::HKCU,    apps, seen);
+    enumerate_store_apps(apps, seen);
+
+    std::sort(apps.begin(), apps.end(), [](const InstalledApp& a, const InstalledApp& b) {
+        return _stricmp(a.name.c_str(), b.name.c_str()) < 0;
+    });
+    return apps;
+}
+
+bool launch_uninstaller(const InstalledApp& app, bool quiet, HANDLE* out_process) {
+    if (app.hive == RegHive::StoreAppX) {
+        if (app.appx_package_full_name.empty()) return false;
+        std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Remove-AppxPackage -Package '"
+                         + utf8_to_wide(app.appx_package_full_name) + L"'\"";
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            return false;
+        }
+        CloseHandle(pi.hThread);
+        if (out_process) *out_process = pi.hProcess;
+        else CloseHandle(pi.hProcess);
+        return true;
+    }
+
+    std::string cmd_utf8 = (quiet && !app.quiet_uninstall_string.empty())
+        ? app.quiet_uninstall_string
+        : (!app.uninstall_string.empty() ? app.uninstall_string : app.quiet_uninstall_string);
+
+    if (cmd_utf8.empty()) {
+        return false;
+    }
+
+    cmd_utf8 = normalize_msi_command(cmd_utf8, quiet);
+
+    std::wstring cmd = utf8_to_wide(cmd_utf8);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        if (out_process) {
+            *out_process = pi.hProcess;
+        } else {
+            CloseHandle(pi.hProcess);
+        }
+        return true;
+    }
+
+    std::wstring exe_path;
+    std::wstring args;
+    split_command_line(cmd, exe_path, args);
+
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = exe_path.c_str();
+    sei.lpParameters = args.empty() ? nullptr : args.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+
+    if (!ShellExecuteExW(&sei)) {
+        return false;
+    }
+
+    if (out_process) {
+        *out_process = sei.hProcess;
+    } else if (sei.hProcess) {
+        CloseHandle(sei.hProcess);
+    }
+    return true;
+}
+
+bool open_install_folder(const InstalledApp& app) {
+    if (app.install_location.empty()) return false;
+    std::wstring wpath = utf8_to_wide(app.install_location);
+    DWORD attr = GetFileAttributesW(wpath.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES) return false;
+    HINSTANCE res = ShellExecuteW(nullptr, L"open", wpath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<intptr_t>(res) > 32;
+}
+
+bool open_in_regedit(const std::string& full_reg_path) {
+    if (full_reg_path.rfind("HKEY_", 0) != 0) return false;
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\Regedit",
+            0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) == ERROR_SUCCESS) {
+        std::wstring last_key = L"Computer\\" + utf8_to_wide(full_reg_path);
+        RegSetValueExW(
+            key, L"LastKey", 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(last_key.c_str()),
+            static_cast<DWORD>((last_key.size() + 1) * sizeof(wchar_t))
+        );
+        RegCloseKey(key);
+    }
+    HINSTANCE res = ShellExecuteW(nullptr, L"runas", L"regedit.exe", L"-m", nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<intptr_t>(res) > 32;
+}
+
+bool search_app_online(const InstalledApp& app) {
+    std::string url = "https://www.google.com/search?q=" + url_encode(app.name + " " + app.publisher);
+    std::wstring wurl = utf8_to_wide(url);
+    HINSTANCE res = ShellExecuteW(nullptr, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<intptr_t>(res) > 32;
+}
+
+bool export_apps_csv(const std::vector<InstalledApp>& apps, std::string& out_path) {
+    PWSTR desktop = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &desktop)) || !desktop) {
+        return false;
+    }
+    std::wstring wpath = std::wstring(desktop) + L"\\SweepBai_Apps.csv";
+    CoTaskMemFree(desktop);
+
+    out_path = wide_to_utf8(wpath);
+    std::ofstream ofs(std::filesystem::path(wpath), std::ios::binary | std::ios::trunc);
+    if (!ofs.is_open()) return false;
+
+    // UTF-8 BOM so Excel opens international characters cleanly
+    ofs << "\xEF\xBB\xBF";
+    ofs << "Name,Version,Publisher,Type,SizeKB,InstallDate,InstallLocation\r\n";
+    for (const auto& a : apps) {
+        ofs << csv_escape(a.name) << ","
+            << csv_escape(a.version) << ","
+            << csv_escape(a.publisher) << ","
+            << csv_escape(a.hive_label()) << ","
+            << a.estimated_size_kb << ","
+            << csv_escape(format_install_date(a.install_date)) << ","
+            << csv_escape(a.install_location) << "\r\n";
+    }
+    return ofs.good();
+}
+
+std::string format_size_bytes(uint64_t bytes) {
+    char buf[64];
+    if (bytes == 0) return "-";
+    if (bytes < 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(bytes));
+    } else if (bytes < 1024ULL * 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%.1f KB", static_cast<double>(bytes) / 1024.0);
+    } else if (bytes < 1024ULL * 1024ULL * 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    } else {
+        std::snprintf(buf, sizeof(buf), "%.2f GB", static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
+    }
+    return buf;
+}
+
+std::string format_size_kb(uint64_t kb) {
+    if (kb == 0) return "-";
+    return format_size_bytes(kb * 1024ULL);
+}
+
+std::string format_install_date(const std::string& yyyymmdd) {
+    if (yyyymmdd.size() == 8) {
+        return yyyymmdd.substr(0, 4) + "-" + yyyymmdd.substr(4, 2) + "-" + yyyymmdd.substr(6, 2);
+    }
+    return yyyymmdd.empty() ? "-" : yyyymmdd;
+}
+
+} // namespace sb

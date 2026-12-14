@@ -1,0 +1,26 @@
+#pragma once
+
+#include "types.hpp"
+#include <atomic>
+#include <vector>
+
+namespace sb {
+
+struct ScanProgress {
+    std::atomic<float> fraction{0.0f};
+    std::atomic<bool> cancel{false};
+    std::atomic<int> found_count{0};
+};
+
+std::vector<LeftoverItem> scan_leftovers(
+    const InstalledApp& app,
+    bool include_uninstall_key,
+    ScanProgress& progress
+);
+
+CleanReport delete_leftovers(
+    const std::vector<LeftoverItem>& items,
+    bool use_recycle_bin
+);
+
+} // namespace sb
