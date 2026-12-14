@@ -1,0 +1,79 @@
+name: Build and Release SweepBai
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number (example: 1.0.0)'
+        required: true
+        default: '1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure version header
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            "v" + ("${{ inputs.version }}".Trim().TrimStart("v", "V"))
+          } else {
+            "${{ github.ref_name }}"
+          }
+          $ver = $tag.TrimStart("v", "V")
+          $repo = "${{ github.repository }}"
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          $lines = @(
+            '#pragma once',
+            '',
+            'namespace sb {',
+            '',
+            "inline constexpr const char* kAppVersion = `"$ver`";",
+            "inline constexpr const char* kGithubRepo = `"$repo`";",
+            '',
+            '} // namespace sb',
+            ''
+          )
+          $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+          [System.IO.File]::WriteAllText((Join-Path $PWD "src\version.hpp"), ($lines -join "`n"), $utf8NoBom)
+
+      - name: Build SweepBai (x64 Release)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release
+
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $exe = "build\Release\SweepBai.exe"
+          $sha = "build\Release\SweepBai.exe.sha256"
+          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
+          $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+          [System.IO.File]::WriteAllText((Join-Path $PWD $sha), "$hash  SweepBai.exe`n", $utf8NoBom)
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $tag = $env:RELEASE_TAG
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
+          if ($exists) {
+            gh release upload $tag "build\Release\SweepBai.exe" "build\Release\SweepBai.exe.sha256" --clobber
+          } else {
+            gh release create $tag "build\Release\SweepBai.exe" "build\Release\SweepBai.exe.sha256" --title "SweepBai $tag" --generate-notes
+          }
