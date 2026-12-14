@@ -1,4 +1,5 @@
 // leebayouk
+#include "resource.hpp"
 #include "ui.hpp"
 
 #include <Windows.h>
@@ -102,7 +103,7 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
-            mmi->ptMinTrackSize.x = 880;
+            mmi->ptMinTrackSize.x = 920;
             mmi->ptMinTrackSize.y = 560;
             return 0;
         }
@@ -131,11 +132,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
+    HICON icon_big = static_cast<HICON>(LoadImageW(
+        instance, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR
+    ));
+    HICON icon_sm = static_cast<HICON>(LoadImageW(
+        instance, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR
+    ));
+
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.style = CS_CLASSDC;
     wc.lpfnWndProc = wnd_proc;
     wc.hInstance = instance;
+    wc.hIcon = icon_big;
+    wc.hIconSm = icon_sm;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.lpszClassName = L"SweepBaiWindowClass";
     RegisterClassExW(&wc);
@@ -143,7 +155,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     HWND hwnd = CreateWindowExW(
         0, wc.lpszClassName, L"SweepBai Uninstaller",
         WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1220, 760,
+        CW_USEDEFAULT, CW_USEDEFAULT, 1240, 760,
         nullptr, nullptr, instance, nullptr
     );
     if (!hwnd) {

@@ -15,6 +15,7 @@ bool launch_uninstaller(const InstalledApp& app, bool quiet, HANDLE* out_process
 bool open_install_folder(const InstalledApp& app);
 bool open_in_regedit(const std::string& full_reg_path);
 bool search_app_online(const InstalledApp& app);
+bool open_url(const std::string& url);
 bool export_apps_csv(const std::vector<InstalledApp>& apps, std::string& out_path);
 
 std::string format_size_bytes(uint64_t bytes);

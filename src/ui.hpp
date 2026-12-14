@@ -42,6 +42,7 @@ private:
     void draw_details_drawer(float dt, float drawer_width, float batch_bar_height);
     void draw_batch_bar(float dt, float batch_bar_height);
     void draw_leftover_modal(float dt);
+    void draw_about_modal();
     void draw_toasts(float dt);
 
     std::vector<InstalledApp> apps_;
@@ -65,11 +66,11 @@ private:
     std::future<std::vector<LeftoverItem>> scan_future_;
     bool is_scanning_leftovers_ = false;
     bool leftover_modal_open_ = false;
+    bool about_modal_open_ = false;
     bool use_recycle_bin_ = true;
     InstalledApp scan_target_app_;
     std::vector<LeftoverItem> leftovers_;
 
-    // Auto-updater state (progress declared before future for safe destruction order)
     std::future<UpdateInfo> update_check_future_;
     bool is_checking_updates_ = false;
     bool update_check_manual_ = false;
@@ -81,7 +82,6 @@ private:
     bool is_downloading_update_ = false;
     bool should_quit_ = false;
 
-    // Spring & decay animation state
     SpringFloat drawer_spring_;
     SpringFloat batch_bar_spring_;
     SpringFloat update_banner_spring_;
@@ -95,7 +95,7 @@ private:
     std::unordered_map<std::string, float> row_hover_anim_;
     std::vector<Toast> toasts_;
 
-    uint64_t total_size_kb_ = 0;
+    uint64_t shown_size_kb_ = 0;
     int orphan_count_ = 0;
     int store_count_ = 0;
 };

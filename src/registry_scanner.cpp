@@ -26,6 +26,23 @@ struct ScopedRegKey {
     ScopedRegKey& operator=(const ScopedRegKey&) = delete;
 };
 
+std::wstring expand_env_if_needed(const std::wstring& s) {
+    if (s.find(L'%') == std::wstring::npos) {
+        return s;
+    }
+    DWORD needed = ExpandEnvironmentStringsW(s.c_str(), nullptr, 0);
+    if (needed > 1) {
+        std::wstring expanded(needed, L'\0');
+        if (ExpandEnvironmentStringsW(s.c_str(), expanded.data(), needed) > 0) {
+            while (!expanded.empty() && expanded.back() == L'\0') {
+                expanded.pop_back();
+            }
+            return expanded;
+        }
+    }
+    return s;
+}
+
 std::wstring read_reg_string(HKEY key, const wchar_t* value_name) {
     DWORD type = 0;
     DWORD size = 0;
@@ -46,16 +63,7 @@ std::wstring read_reg_string(HKEY key, const wchar_t* value_name) {
     }
 
     if (type == REG_EXPAND_SZ && !buf.empty()) {
-        DWORD needed = ExpandEnvironmentStringsW(buf.c_str(), nullptr, 0);
-        if (needed > 1) {
-            std::wstring expanded(needed, L'\0');
-            if (ExpandEnvironmentStringsW(buf.c_str(), expanded.data(), needed) > 0) {
-                while (!expanded.empty() && expanded.back() == L'\0') {
-                    expanded.pop_back();
-                }
-                return expanded;
-            }
-        }
+        return expand_env_if_needed(buf);
     }
     return buf;
 }
@@ -77,7 +85,6 @@ std::string normalize_install_path(std::string p) {
     while (!p.empty() && (p.back() == '"' || p.back() == ' ')) {
         p.pop_back();
     }
-    // Strip trailing slashes except for drive root (e.g. C:\)
     while (p.size() > 3 && (p.back() == '\\' || p.back() == '/')) {
         p.pop_back();
     }
@@ -154,7 +161,9 @@ void enumerate_hive(
         app.version = wide_to_utf8(read_reg_string(item_key.handle, L"DisplayVersion"));
         app.publisher = wide_to_utf8(read_reg_string(item_key.handle, L"Publisher"));
         app.install_date = wide_to_utf8(read_reg_string(item_key.handle, L"InstallDate"));
-        app.install_location = normalize_install_path(wide_to_utf8(read_reg_string(item_key.handle, L"InstallLocation")));
+
+        std::wstring raw_loc = expand_env_if_needed(read_reg_string(item_key.handle, L"InstallLocation"));
+        app.install_location = normalize_install_path(wide_to_utf8(raw_loc));
         app.uninstall_string = wide_to_utf8(uninstall_str);
         app.quiet_uninstall_string = wide_to_utf8(quiet_uninstall);
         app.display_icon = wide_to_utf8(read_reg_string(item_key.handle, L"DisplayIcon"));
@@ -279,7 +288,6 @@ void split_command_line(const std::wstring& cmd, std::wstring& exe_path, std::ws
         }
     }
 
-    // Handle unquoted paths containing spaces by locating ".exe"
     std::wstring lower = cmd;
     for (wchar_t& c : lower) {
         c = static_cast<wchar_t>(towlower(c));
@@ -466,11 +474,15 @@ bool open_in_regedit(const std::string& full_reg_path) {
     return reinterpret_cast<intptr_t>(res) > 32;
 }
 
-bool search_app_online(const InstalledApp& app) {
-    std::string url = "https://www.google.com/search?q=" + url_encode(app.name + " " + app.publisher);
+bool open_url(const std::string& url) {
+    if (url.empty()) return false;
     std::wstring wurl = utf8_to_wide(url);
     HINSTANCE res = ShellExecuteW(nullptr, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     return reinterpret_cast<intptr_t>(res) > 32;
+}
+
+bool search_app_online(const InstalledApp& app) {
+    return open_url("https://www.google.com/search?q=" + url_encode(app.name + " " + app.publisher));
 }
 
 bool export_apps_csv(const std::vector<InstalledApp>& apps, std::string& out_path) {
@@ -485,7 +497,6 @@ bool export_apps_csv(const std::vector<InstalledApp>& apps, std::string& out_pat
     std::ofstream ofs(std::filesystem::path(wpath), std::ios::binary | std::ios::trunc);
     if (!ofs.is_open()) return false;
 
-    // UTF-8 BOM so Excel opens international characters cleanly
     ofs << "\xEF\xBB\xBF";
     ofs << "Name,Version,Publisher,Type,SizeKB,InstallDate,InstallLocation\r\n";
     for (const auto& a : apps) {
@@ -521,8 +532,17 @@ std::string format_size_kb(uint64_t kb) {
 }
 
 std::string format_install_date(const std::string& yyyymmdd) {
-    if (yyyymmdd.size() == 8) {
-        return yyyymmdd.substr(0, 4) + "-" + yyyymmdd.substr(4, 2) + "-" + yyyymmdd.substr(6, 2);
+    if (yyyymmdd.size() == 8 && std::all_of(yyyymmdd.begin(), yyyymmdd.end(), [](unsigned char c) { return std::isdigit(c) != 0; })) {
+        std::string yyyy = yyyymmdd.substr(0, 4);
+        std::string mm = yyyymmdd.substr(4, 2);
+        std::string dd = yyyymmdd.substr(6, 2);
+        int m = (mm[0] - '0') * 10 + (mm[1] - '0');
+        int d = (dd[0] - '0') * 10 + (dd[1] - '0');
+        // Fix Squirrel/Electron installers (e.g. Discord) that store YYYYDDMM
+        if (m > 12 && d >= 1 && d <= 12) {
+            std::swap(mm, dd);
+        }
+        return yyyy + "-" + mm + "-" + dd;
     }
     return yyyymmdd.empty() ? "-" : yyyymmdd;
 }
