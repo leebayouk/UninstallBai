@@ -69,7 +69,7 @@ std::wstring get_app_dir() {
 
 AppSettings load_settings() {
     AppSettings s;
-    std::ifstream ifs(fs::path(get_ini_path()));
+    std::ifstream ifs{ fs::path(get_ini_path()) };
     if (!ifs.is_open()) return s;
 
     std::string line;
@@ -93,7 +93,7 @@ AppSettings load_settings() {
 }
 
 bool save_settings(const AppSettings& s) {
-    std::ofstream ofs(fs::path(get_ini_path()), std::ios::binary | std::ios::trunc);
+    std::ofstream ofs{ fs::path(get_ini_path()), std::ios::binary | std::ios::trunc };
     if (!ofs.is_open()) return false;
     ofs << "window_w=" << s.window_w << "\n"
         << "window_h=" << s.window_h << "\n"
@@ -108,7 +108,7 @@ bool save_settings(const AppSettings& s) {
 
 std::vector<HistoryEntry> load_history() {
     std::vector<HistoryEntry> entries;
-    std::ifstream ifs(fs::path(get_history_path()));
+    std::ifstream ifs{ fs::path(get_history_path()) };
     if (!ifs.is_open()) return entries;
 
     std::string line;
@@ -138,7 +138,7 @@ std::vector<HistoryEntry> load_history() {
 }
 
 void append_history(const std::string& action, const std::string& target, uint64_t freed_bytes, const std::string& backup_path) {
-    std::ofstream ofs(fs::path(get_history_path()), std::ios::binary | std::ios::app);
+    std::ofstream ofs{ fs::path(get_history_path()), std::ios::binary | std::ios::app };
     if (!ofs.is_open()) return;
     ofs << now_timestamp() << "\t"
         << sanitize_field(action) << "\t"

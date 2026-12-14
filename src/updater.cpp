@@ -38,7 +38,7 @@ SemVer parse_semver(std::string s) {
         s.erase(s.begin());
     }
     SemVer v{};
-    std::sscanf(s.c_str(), "%d.%d.%d", &v.major, &v.minor, &v.patch);
+    sscanf_s(s.c_str(), "%d.%d.%d", &v.major, &v.minor, &v.patch);
     return v;
 }
 

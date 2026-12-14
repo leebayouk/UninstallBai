@@ -102,7 +102,7 @@ std::string query_signer_name(const std::wstring& exe_path) {
     if (!CryptQueryObject(
             CERT_QUERY_OBJECT_FILE,
             exe_path.c_str(),
-            CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBEDDED,
+            CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
             CERT_QUERY_FORMAT_FLAG_BINARY,
             0, &encoding, &content_type, &format_type,
             &store, &msg, nullptr)) {
