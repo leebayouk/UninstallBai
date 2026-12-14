@@ -86,6 +86,39 @@ void draw_pill_badge_at(ImDrawList* dl, ImVec2 pos, const char* text, const ImVe
     dl->AddText(ImVec2(pmin.x + pad_x, pmin.y + pad_y), color_to_u32(tint), text);
 }
 
+void draw_clipped_text(ImDrawList* dl, float x, float y, float max_w, ImU32 col, const std::string& text) {
+    if (max_w <= 6.0f || text.empty()) return;
+    ImVec2 full_sz = ImGui::CalcTextSize(text.c_str());
+    if (full_sz.x <= max_w) {
+        dl->AddText(ImVec2(x, y), col, text.c_str());
+        return;
+    }
+
+    const float ell_w = ImGui::CalcTextSize("...").x;
+    const float avail = max_w - ell_w;
+    if (avail <= 4.0f) return;
+
+    // Binary search UTF-8 safe prefix length that fits in avail width
+    size_t lo = 0;
+    size_t hi = text.size();
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo + 1) / 2;
+        while (mid > lo && (static_cast<unsigned char>(text[mid]) & 0xC0) == 0x80) {
+            --mid;
+        }
+        if (mid == lo) break;
+        float w = ImGui::CalcTextSize(text.data(), text.data() + mid).x;
+        if (w <= avail) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+
+    std::string truncated = text.substr(0, lo) + "...";
+    dl->AddText(ImVec2(x, y), col, truncated.c_str());
+}
+
 } // namespace
 
 AppUI::AppUI() {
@@ -182,10 +215,10 @@ void AppUI::apply_theme(float dpi_scale) {
     c[ImGuiCol_Header]               = ImVec4(acc.x, acc.y, acc.z, 0.18f);
     c[ImGuiCol_HeaderHovered]        = ImVec4(acc.x, acc.y, acc.z, 0.24f);
     c[ImGuiCol_HeaderActive]         = ImVec4(acc.x, acc.y, acc.z, 0.34f);
-    c[ImGuiCol_TableHeaderBg]        = ImVec4(0.086f, 0.102f, 0.137f, 1.0f);
+    c[ImGuiCol_TableHeaderBg]        = ImVec4(0.094f, 0.112f, 0.151f, 1.0f);
     c[ImGuiCol_TableRowBg]           = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_TableRowBgAlt]        = ImVec4(1.0f, 1.0f, 1.0f, 0.015f);
-    c[ImGuiCol_TableBorderLight]     = kBorderSoft;
+    c[ImGuiCol_TableRowBgAlt]        = ImVec4(1.0f, 1.0f, 1.0f, 0.018f);
+    c[ImGuiCol_TableBorderLight]     = ImVec4(0.165f, 0.196f, 0.258f, 0.36f);
     c[ImGuiCol_TableBorderStrong]    = kBorder;
     c[ImGuiCol_CheckMark]            = acc;
     c[ImGuiCol_ScrollbarBg]          = ImVec4(0, 0, 0, 0);
@@ -1081,7 +1114,10 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
     if (table_w < 200.0f) table_w = 200.0f;
     float table_h = std::max(120.0f, ImGui::GetContentRegionAvail().y - bottom_reserve);
 
+    // Zero inner padding so the table header sits flush inside the rounded card
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::BeginChild("##AppListCard", ImVec2(table_w, table_h), ImGuiChildFlags_Borders);
+    ImGui::PopStyleVar();
 
     ImGuiTableFlags flags =
         ImGuiTableFlags_RowBg |
@@ -1091,20 +1127,24 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
         ImGuiTableFlags_BordersInnerH |
         ImGuiTableFlags_PadOuterX;
 
-    if (ImGui::BeginTable("##AppsTable", 5, flags)) {
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(10.0f, settings_.compact_density ? 5.0f : 7.0f));
+    if (ImGui::BeginTable("##AppsTable", 4, flags)) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("##Sel",     ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_NoResize, 28.0f);
-        ImGui::TableSetupColumn("Program",   ImGuiTableColumnFlags_WidthStretch, 0.45f);
-        ImGui::TableSetupColumn("Publisher", ImGuiTableColumnFlags_WidthStretch, 0.25f);
-        ImGui::TableSetupColumn("Size",      ImGuiTableColumnFlags_WidthFixed,   96.0f);
-        ImGui::TableSetupColumn("Installed", ImGuiTableColumnFlags_WidthFixed,   94.0f);
+        ImGui::TableSetupColumn("Program",   ImGuiTableColumnFlags_WidthStretch, 0.46f);
+        ImGui::TableSetupColumn("Publisher", ImGuiTableColumnFlags_WidthStretch, 0.28f);
+        ImGui::TableSetupColumn("Size",      ImGuiTableColumnFlags_WidthFixed,   108.0f);
+        ImGui::TableSetupColumn("Installed", ImGuiTableColumnFlags_WidthFixed,   104.0f);
+
+        // Styled header row with consistent vertical padding
+        ImGui::PushStyleColor(ImGuiCol_Text, kTextMuted);
         ImGui::TableHeadersRow();
+        ImGui::PopStyleColor();
 
         if (ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs()) {
             if (specs->SpecsDirty && specs->SpecsCount > 0) {
                 const auto& sp = specs->Specs[0];
-                if (sp.ColumnIndex >= 1 && sp.ColumnIndex <= 4) {
-                    sort_col_ = static_cast<SortColumn>(sp.ColumnIndex - 1);
+                if (sp.ColumnIndex >= 0 && sp.ColumnIndex <= 3) {
+                    sort_col_ = static_cast<SortColumn>(sp.ColumnIndex);
                     sort_asc_ = (sp.SortDirection == ImGuiSortDirection_Ascending);
                     rebuild_filtered_indices();
                     persist_settings();
@@ -1113,8 +1153,10 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
             }
         }
 
-        const float row_item_h = ImGui::GetFrameHeight();
-        const float row_min_h = row_item_h + (settings_.compact_density ? 4.0f : 8.0f);
+        const float font_h = ImGui::GetTextLineHeight();
+        const float row_h = settings_.compact_density
+            ? std::max(28.0f, font_h + 10.0f)
+            : std::max(34.0f, font_h + 16.0f);
 
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(filtered_indices_.size()));
@@ -1122,13 +1164,12 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
             for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
                 InstalledApp& app = apps_[filtered_indices_[row]];
                 bool is_selected = (app.id == selected_id_);
+                bool is_batch = app.selected_batch;
 
-                ImGui::TableNextRow(ImGuiTableRowFlags_None, row_min_h);
+                ImGui::TableNextRow(ImGuiTableRowFlags_None, row_h);
                 ImGui::PushID(row);
 
-                ImGui::TableNextColumn();
-                ImGui::Checkbox("##chk", &app.selected_batch);
-
+                // Column 0: App icon + Program name + full-row selectable + hover/batch accent + badge
                 ImGui::TableNextColumn();
                 ImVec2 cell_pos = ImGui::GetCursorScreenPos();
                 float col_w = ImGui::GetColumnWidth();
@@ -1138,45 +1179,57 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                     ImGuiSelectableFlags_SpanAllColumns |
                     ImGuiSelectableFlags_AllowOverlap;
 
-                if (ImGui::Selectable("##row", is_selected, sel_flags, ImVec2(0.0f, row_item_h))) {
-                    has_hunter_portable_ = false;
-                    selected_id_ = is_selected ? "" : app.id;
-                    if (!selected_id_.empty()) start_signature_check(app);
+                if (is_batch && !is_selected) {
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, color_to_u32(ImVec4(acc.x, acc.y, acc.z, 0.12f)));
+                }
+
+                if (ImGui::Selectable("##row", is_selected, sel_flags, ImVec2(0.0f, row_h))) {
+                    if (ImGui::GetIO().KeyCtrl) {
+                        app.selected_batch = !app.selected_batch;
+                    } else {
+                        has_hunter_portable_ = false;
+                        selected_id_ = is_selected ? "" : app.id;
+                        if (!selected_id_.empty()) start_signature_check(app);
+                    }
                 }
 
                 ImVec2 rmin = ImGui::GetItemRectMin();
                 ImVec2 rmax = ImGui::GetItemRectMax();
+                const float row_top = rmin.y;
+                const float actual_row_h = rmax.y - rmin.y;
+                const float text_y = std::floor(row_top + (actual_row_h - font_h) * 0.5f);
+
                 bool hovered = ImGui::IsItemHovered();
-                hover_t = exp_decay(hover_t, (hovered || is_selected) ? 1.0f : 0.0f, 18.0f, dt);
+                hover_t = exp_decay(hover_t, (hovered || is_selected || is_batch) ? 1.0f : 0.0f, 18.0f, dt);
 
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 if (hover_t > 0.01f) {
-                    ImVec4 bar_col = is_selected ? acc : ImVec4(acc.x, acc.y, acc.z, 0.55f * hover_t);
+                    ImVec4 bar_col = (is_selected || is_batch)
+                        ? acc
+                        : ImVec4(acc.x, acc.y, acc.z, 0.55f * hover_t);
                     dl->AddRectFilled(
-                        ImVec2(rmin.x + 1.0f, rmin.y + 2.0f),
-                        ImVec2(rmin.x + 3.5f, rmax.y - 2.0f),
+                        ImVec2(rmin.x + 1.0f, row_top + 4.0f),
+                        ImVec2(rmin.x + 3.5f, rmax.y - 4.0f),
                         color_to_u32(bar_col),
                         2.0f
                     );
                 }
 
-                const float icon_sz = std::max(16.0f, row_item_h - 6.0f);
-                const float icon_x = cell_pos.x + 6.0f;
-                const float icon_y = cell_pos.y + (row_item_h - icon_sz) * 0.5f;
+                const float icon_sz = std::clamp(actual_row_h - 10.0f, 16.0f, 20.0f);
+                const float icon_x = cell_pos.x + 8.0f;
+                const float icon_y = std::floor(row_top + (actual_row_h - icon_sz) * 0.5f);
                 ImTextureID app_tex = icons_ ? icons_->get_app_icon(app) : static_cast<ImTextureID>(0);
                 if (app_tex != static_cast<ImTextureID>(0)) {
                     dl->AddImage(app_tex, ImVec2(icon_x, icon_y), ImVec2(icon_x + icon_sz, icon_y + icon_sz));
                 }
 
-                const float text_x = icon_x + icon_sz + 8.0f;
-                ImVec2 name_sz = ImGui::CalcTextSize(app.name.c_str());
-                const float text_y = cell_pos.y + (row_item_h - name_sz.y) * 0.5f;
-
-                float badge_reserve = 4.0f;
+                const float text_x = icon_x + icon_sz + 9.0f;
                 const char* badge_text = nullptr;
                 ImVec4 badge_col = acc;
-                ImVec2 badge_sz(0.0f, 0.0f);
-                if (app.is_orphan) {
+                if (is_batch) {
+                    badge_text = "BATCH";
+                    badge_col = acc;
+                } else if (app.is_orphan) {
                     badge_text = "ORPHAN";
                     badge_col = kDanger;
                 } else if (app.hive == RegHive::StoreAppX) {
@@ -1186,20 +1239,23 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                     badge_text = "GAME";
                     badge_col = kCyan;
                 }
+
+                ImVec2 badge_sz(0.0f, 0.0f);
+                float badge_reserve = 6.0f;
                 if (badge_text) {
                     badge_sz = calc_badge_size(badge_text);
-                    badge_reserve = badge_sz.x + 12.0f;
+                    badge_reserve = badge_sz.x + 14.0f;
                 }
 
-                const float max_text_x = cell_pos.x + col_w - badge_reserve;
-                dl->PushClipRect(ImVec2(text_x, cell_pos.y), ImVec2(std::max(text_x, max_text_x), cell_pos.y + row_item_h), true);
-                dl->AddText(ImVec2(text_x, text_y), color_to_u32(kTextPrimary), app.name.c_str());
-                dl->PopClipRect();
+                const float avail_name_w = (cell_pos.x + col_w) - text_x - badge_reserve;
+                draw_clipped_text(dl, text_x, text_y, avail_name_w, color_to_u32(kTextPrimary), app.name);
 
                 if (badge_text) {
-                    float badge_x = std::min(text_x + name_sz.x + 8.0f, cell_pos.x + col_w - badge_sz.x - 4.0f);
-                    if (badge_x > text_x + 24.0f) {
-                        float badge_y = cell_pos.y + (row_item_h - badge_sz.y) * 0.5f;
+                    ImVec2 name_sz = ImGui::CalcTextSize(app.name.c_str());
+                    float drawn_w = std::min(name_sz.x, std::max(0.0f, avail_name_w));
+                    float badge_x = std::min(text_x + drawn_w + 8.0f, cell_pos.x + col_w - badge_sz.x - 4.0f);
+                    if (badge_x > text_x + 20.0f) {
+                        float badge_y = std::floor(row_top + (actual_row_h - badge_sz.y) * 0.5f);
                         draw_pill_badge_at(dl, ImVec2(badge_x, badge_y), badge_text, badge_col);
                     }
                 }
@@ -1216,6 +1272,9 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                     }
                     if (app.hive != RegHive::StoreAppX && ImGui::MenuItem("Force Removal (Deep Scan)")) {
                         request_force_remove(app);
+                    }
+                    if (ImGui::MenuItem(app.selected_batch ? "Remove from Batch" : "Add to Batch (Ctrl+Click)")) {
+                        app.selected_batch = !app.selected_batch;
                     }
                     ImGui::Separator();
                     if (ImGui::MenuItem("Open Install Folder", nullptr, false, !app.install_location.empty())) {
@@ -1234,35 +1293,49 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                     ImGui::EndPopup();
                 }
 
+                // Column 1: Publisher (exact baseline + clean ellipsis clipping)
                 ImGui::TableNextColumn();
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(kTextMuted, "%s", app.publisher.empty() ? "-" : app.publisher.c_str());
+                ImVec2 pub_pos = ImGui::GetCursorScreenPos();
+                float pub_w = ImGui::GetColumnWidth();
+                std::string pub_txt = app.publisher.empty() ? "-" : app.publisher;
+                draw_clipped_text(dl, pub_pos.x, text_y, pub_w - 6.0f, color_to_u32(kTextMuted), pub_txt);
 
+                // Column 2: Size (right-aligned + proportional micro-bar)
                 ImGui::TableNextColumn();
+                ImVec2 s_pos = ImGui::GetCursorScreenPos();
+                float s_col_w = ImGui::GetColumnWidth();
+                std::string size_str = format_size_kb(app.estimated_size_kb);
+                ImVec2 size_sz = ImGui::CalcTextSize(size_str.c_str());
+                float size_x = std::max(s_pos.x, s_pos.x + s_col_w - size_sz.x - 4.0f);
+
                 if (app.estimated_size_kb > 0) {
-                    ImVec2 s_pos = ImGui::GetCursorScreenPos();
-                    float s_col_w = ImGui::GetColumnWidth();
                     float frac = std::clamp(
                         std::sqrt(static_cast<float>(app.estimated_size_kb) / static_cast<float>(max_shown_size_kb_)),
-                        0.04f, 1.0f
+                        0.06f, 1.0f
                     );
                     ImVec4 bar_tint = (app.estimated_size_kb >= 512000)
-                        ? ImVec4(kWarning.x, kWarning.y, kWarning.z, 0.16f)
-                        : ImVec4(acc.x, acc.y, acc.z, 0.13f);
+                        ? ImVec4(kWarning.x, kWarning.y, kWarning.z, 0.24f)
+                        : ImVec4(acc.x, acc.y, acc.z, 0.20f);
+                    float bar_w = std::max(4.0f, (s_col_w - 8.0f) * frac);
+                    float bar_right = s_pos.x + s_col_w - 4.0f;
                     dl->AddRectFilled(
-                        ImVec2(s_pos.x, s_pos.y + row_item_h - 3.0f),
-                        ImVec2(s_pos.x + (s_col_w - 4.0f) * frac, s_pos.y + row_item_h - 1.0f),
+                        ImVec2(bar_right - bar_w, rmax.y - 4.0f),
+                        ImVec2(bar_right, rmax.y - 2.0f),
                         color_to_u32(bar_tint),
                         1.0f
                     );
                 }
-                ImGui::AlignTextToFramePadding();
                 ImVec4 size_col = (app.estimated_size_kb >= 512000) ? kWarning : kTextPrimary;
-                ImGui::TextColored(size_col, "%s", format_size_kb(app.estimated_size_kb).c_str());
+                dl->AddText(ImVec2(size_x, text_y), color_to_u32(size_col), size_str.c_str());
 
+                // Column 3: Install Date (right-aligned, exact baseline)
                 ImGui::TableNextColumn();
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(kTextMuted, "%s", format_install_date(app.install_date).c_str());
+                ImVec2 d_pos = ImGui::GetCursorScreenPos();
+                float d_col_w = ImGui::GetColumnWidth();
+                std::string date_str = format_install_date(app.install_date);
+                ImVec2 date_sz = ImGui::CalcTextSize(date_str.c_str());
+                float date_x = std::max(d_pos.x, d_pos.x + d_col_w - date_sz.x - 4.0f);
+                dl->AddText(ImVec2(date_x, text_y), color_to_u32(kTextMuted), date_str.c_str());
 
                 ImGui::PopID();
             }
@@ -1270,10 +1343,10 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
 
         ImGui::EndTable();
     }
+    ImGui::PopStyleVar();
 
     ImGui::EndChild();
 }
-
 void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
     const InstalledApp* sel = nullptr;
     if (has_hunter_portable_ && hunter_portable_app_.id == selected_id_) {
@@ -1662,7 +1735,7 @@ void AppUI::draw_history_view(float bottom_reserve) {
 
 void AppUI::draw_status_bar() {
     ImGui::Spacing();
-    ImGui::TextColored(kTextDim, "Ctrl+F Search  |  F5 Refresh  |  Del Uninstall  |  Hunter: click any window");
+    ImGui::TextColored(kTextDim, "Ctrl+F Search  |  F5 Refresh  |  Ctrl+Click Batch  |  Del Uninstall");
 
     char size_status[64]{};
     const char* right_txt = "Ready";
