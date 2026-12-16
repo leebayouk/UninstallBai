@@ -93,7 +93,7 @@ private:
     void draw_update_banner(float dt);
     bool draw_filter_bar(float dt);
     void draw_app_table(float dt, float drawer_width, float bottom_reserve);
-    void draw_details_drawer(float drawer_width, float bottom_reserve);
+    void draw_details_drawer(float drawer_width, float full_drawer_width, float bottom_reserve);
     void draw_batch_bar(float batch_bar_height);
     void draw_startup_view(float bottom_reserve);
     void draw_extensions_view(float bottom_reserve);

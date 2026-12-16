@@ -185,19 +185,6 @@ void draw_hairline_divider(float pad_y = 4.0f) {
     ImGui::Dummy(ImVec2(0.0f, pad_y));
 }
 
-void draw_local_divider(float pad_y = 6.0f) {
-    ImGui::Dummy(ImVec2(0.0f, pad_y));
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    float w = ImGui::GetContentRegionAvail().x;
-    ImGui::GetWindowDrawList()->AddLine(
-        ImVec2(p.x, p.y),
-        ImVec2(p.x + w, p.y),
-        color_to_u32(kDivider),
-        1.0f
-    );
-    ImGui::Dummy(ImVec2(0.0f, pad_y));
-}
-
 void draw_app_emblem(ImDrawList* dl, ImVec2 pos, float size, const ImVec4& accent) {
     ImVec2 c(pos.x + size * 0.48f, pos.y + size * 0.48f);
     float r = size * 0.38f;
@@ -383,10 +370,11 @@ ImVec4 AppUI::accent_hover_color() const {
 
 void AppUI::select_app_id(const std::string& id) {
     if (selected_id_ != id) {
+        bool was_open = !selected_id_.empty() && drawer_spring_.value > 0.5f;
         selected_id_ = id;
         if (!selected_id_.empty()) {
             last_selected_id_ = selected_id_;
-            drawer_content_alpha_ = 0.25f;
+            drawer_content_alpha_ = was_open ? 0.35f : 1.0f;
         }
     }
 }
@@ -1129,20 +1117,20 @@ bool AppUI::render(float dt) {
         draw_hairline_divider(3.0f);
 
         float target_drawer = selected_id_.empty() ? 0.0f : 1.0f;
-        if (drawer_spring_.step(target_drawer, 340.0f, 30.0f, dt)) animating = true;
+        if (drawer_spring_.step(target_drawer, 360.0f, 38.0f, dt)) animating = true;
 
         int batch_count = count_batch_selected();
-        if (batch_bar_spring_.step(batch_count > 0 ? 1.0f : 0.0f, 340.0f, 28.0f, dt)) animating = true;
+        if (batch_bar_spring_.step(batch_count > 0 ? 1.0f : 0.0f, 360.0f, 38.0f, dt)) animating = true;
 
         float batch_bar_h = 40.0f * std::clamp(batch_bar_spring_.value, 0.0f, 1.0f);
         float bottom_reserve = status_bar_h + (batch_bar_h > 4.0f ? (batch_bar_h + 6.0f) : 0.0f);
-        float max_drawer_w = std::min(395.0f, ImGui::GetContentRegionAvail().x * 0.37f);
+        float max_drawer_w = std::min(std::round(395.0f * dpi_scale_), ImGui::GetContentRegionAvail().x * 0.38f);
         float current_drawer_w = max_drawer_w * std::clamp(drawer_spring_.value, 0.0f, 1.0f);
 
         draw_app_table(dt, current_drawer_w, bottom_reserve);
         if (current_drawer_w > 8.0f) {
             ImGui::SameLine(0.0f, 0.0f);
-            draw_details_drawer(current_drawer_w, bottom_reserve);
+            draw_details_drawer(current_drawer_w, max_drawer_w, bottom_reserve);
         }
         if (batch_bar_h > 4.0f) draw_batch_bar(batch_bar_h);
     } else if (workspace_ == WorkspaceTab::Startup) {
@@ -1958,7 +1946,7 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
     ImGui::EndChild();
 }
 
-void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
+void AppUI::draw_details_drawer(float drawer_width, float full_drawer_width, float bottom_reserve) {
     const std::string& active_id = selected_id_.empty() ? last_selected_id_ : selected_id_;
     InstalledApp* sel = nullptr;
     if (has_hunter_portable_ && hunter_portable_app_.id == active_id) {
@@ -1982,11 +1970,23 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
         1.0f
     );
 
-    float combined_alpha = std::clamp(drawer_spring_.value, 0.0f, 1.0f) * std::clamp(drawer_content_alpha_, 0.0f, 1.0f);
+    const bool is_sliding = (drawer_width < full_drawer_width - 1.5f);
+    ImGuiWindowFlags drawer_flags = ImGuiWindowFlags_NoHorizontalScrollbar;
+    if (is_sliding) {
+        drawer_flags |= ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    }
+
+    const float pad_x = 16.0f;
+    const float pad_y = 14.0f;
+    // Keep inner layout width locked to the target drawer width so buttons and wrapped text never squish while sliding
+    const float content_w = std::max(180.0f, full_drawer_width - pad_x * 2.0f);
+
+    float open_alpha = std::clamp(drawer_spring_.value, 0.0f, 1.0f);
+    float combined_alpha = open_alpha * std::clamp(drawer_content_alpha_, 0.0f, 1.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, combined_alpha);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad_x, pad_y));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kBgDrawer);
-    ImGui::BeginChild("##DetailsDrawer", ImVec2(drawer_width, h), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::BeginChild("##DetailsDrawer", ImVec2(drawer_width, h), ImGuiChildFlags_AlwaysUseWindowPadding, drawer_flags);
     if (!sel) {
         ImGui::EndChild();
         ImGui::PopStyleColor();
@@ -1997,40 +1997,54 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
     sync_note_buffer(sel->id);
     start_signature_check(*sel);
 
-    ImTextureID sel_tex = icons_ ? icons_->get_app_icon(*sel) : static_cast<ImTextureID>(0);
-    if (sel_tex != static_cast<ImTextureID>(0)) {
-        ImVec2 ip = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddImage(sel_tex, ip, ImVec2(ip.x + 36.0f, ip.y + 36.0f));
-        ImGui::Dummy(ImVec2(36.0f, 36.0f));
-        ImGui::SameLine(0.0f, 12.0f);
-    }
-
-    ImGui::BeginGroup();
-    float hdr_avail = ImGui::GetContentRegionAvail().x - 26.0f;
-    ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + std::max(60.0f, hdr_avail));
-    if (font_bold_) ImGui::PushFont(font_bold_);
-    ImGui::TextColored(kTextPrimary, "%s", sel->name.c_str());
-    if (font_bold_) ImGui::PopFont();
-    if (!sel->version.empty()) {
-        ImGui::SameLine(0.0f, 6.0f);
-        ImGui::TextColored(kTextMuted, "v%s", sel->version.c_str());
-    }
-    ImGui::PopTextWrapPos();
-    if (!sel->publisher.empty()) {
-        ImGui::TextColored(kTextMuted, "%s", sel->publisher.c_str());
-    }
-    ImGui::EndGroup();
-
-    if (ImGui::GetWindowWidth() > 72.0f) ImGui::SameLine(ImGui::GetWindowWidth() - 32.0f);
+    // Top-right close button anchored to the stable layout width
+    const float close_sz = 22.0f;
+    const ImVec2 header_start = ImGui::GetCursorPos();
+    ImGui::SetCursorPos(ImVec2(pad_x + content_w - close_sz, pad_y));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.08f));
-    if (ImGui::Button("x##CloseDrawer", ImVec2(22.0f, 22.0f))) {
+    if (ImGui::Button("x##CloseDrawer", ImVec2(close_sz, close_sz))) {
         select_app_id("");
         has_hunter_portable_ = false;
     }
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar();
+
+    ImGui::SetCursorPos(header_start);
+
+    const float icon_sz = 36.0f;
+    ImTextureID sel_tex = icons_ ? icons_->get_app_icon(*sel) : static_cast<ImTextureID>(0);
+    if (sel_tex != static_cast<ImTextureID>(0)) {
+        ImVec2 ip = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddImage(sel_tex, ip, ImVec2(ip.x + icon_sz, ip.y + icon_sz));
+        ImGui::Dummy(ImVec2(icon_sz, icon_sz));
+        ImGui::SameLine(0.0f, 12.0f);
+    }
+
+    ImGui::BeginGroup();
+    const float text_start_x = ImGui::GetCursorPos().x;
+    const float hdr_wrap_x = pad_x + content_w - close_sz - 8.0f;
+    ImGui::PushTextWrapPos(std::max(text_start_x + 80.0f, hdr_wrap_x));
+
+    if (font_bold_) ImGui::PushFont(font_bold_);
+    ImGui::TextColored(kTextPrimary, "%s", sel->name.c_str());
+    if (font_bold_) ImGui::PopFont();
+
+    // Put publisher and version on a clean secondary line so long names never crush version text vertically
+    std::string subline;
+    if (!sel->publisher.empty() && !sel->version.empty()) {
+        subline = sel->publisher + "  -  v" + sel->version;
+    } else if (!sel->publisher.empty()) {
+        subline = sel->publisher;
+    } else if (!sel->version.empty()) {
+        subline = "v" + sel->version;
+    }
+    if (!subline.empty()) {
+        ImGui::TextColored(kTextMuted, "%s", subline.c_str());
+    }
+    ImGui::PopTextWrapPos();
+    ImGui::EndGroup();
 
     ImGui::Spacing();
     auto sig_it = sig_cache_.find(sel->id);
@@ -2052,11 +2066,10 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
     ImGui::Spacing();
 
     const ImVec4 acc = accent_color();
-    float avail_w = ImGui::GetContentRegionAvail().x;
-    float gap = 7.0f;
-    float w_col1 = std::max(1.0f, (avail_w - gap * 2.0f) * 0.28f);
-    float w_col2 = std::max(1.0f, (avail_w - gap * 2.0f) * 0.36f);
-    float w_col3 = std::max(1.0f, avail_w - w_col1 - w_col2 - gap * 2.0f);
+    const float gap = 7.0f;
+    const float w_col1 = std::floor((content_w - gap * 2.0f) * 0.28f);
+    const float w_col2 = std::floor((content_w - gap * 2.0f) * 0.36f);
+    const float w_col3 = std::max(1.0f, content_w - w_col1 - w_col2 - gap * 2.0f);
 
     if (!sel->available_version.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kSuccess.x, kSuccess.y, kSuccess.z, 0.16f));
@@ -2064,7 +2077,7 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(kSuccess.x, kSuccess.y, kSuccess.z, 0.65f));
         ImGui::PushStyleColor(ImGuiCol_Text, kSuccess);
         std::string up_lbl = "Upgrade to " + sel->available_version + " (WinGet)";
-        if (ImGui::Button(up_lbl.c_str(), ImVec2(avail_w, 29.0f))) {
+        if (ImGui::Button(up_lbl.c_str(), ImVec2(content_w, 29.0f))) {
             start_winget_upgrade(*sel);
         }
         ImGui::PopStyleColor(4);
@@ -2124,9 +2137,13 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
     }
     if (sel->install_location.empty()) ImGui::EndDisabled();
 
-    draw_local_divider(8.0f);
+    // Fixed-width hairline divider
+    ImGui::Dummy(ImVec2(0.0f, 8.0f));
+    ImVec2 dp1 = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddLine(dp1, ImVec2(dp1.x + content_w, dp1.y), color_to_u32(kDivider), 1.0f);
+    ImGui::Dummy(ImVec2(0.0f, 8.0f));
 
-    if (ImGui::BeginTable("##DrawerMeta", 2, ImGuiTableFlags_None)) {
+    if (ImGui::BeginTable("##DrawerMeta", 2, ImGuiTableFlags_None, ImVec2(content_w, 0.0f))) {
         ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 88.0f);
         ImGui::TableSetupColumn("Val", ImGuiTableColumnFlags_WidthStretch);
 
@@ -2160,11 +2177,16 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
         ImGui::EndTable();
     }
 
-    draw_local_divider(8.0f);
+    ImGui::Dummy(ImVec2(0.0f, 8.0f));
+    ImVec2 dp2 = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddLine(dp2, ImVec2(dp2.x + content_w, dp2.y), color_to_u32(kDivider), 1.0f);
+    ImGui::Dummy(ImVec2(0.0f, 8.0f));
 
     if (ImGui::TreeNodeEx("Registry keys", ImGuiTreeNodeFlags_SpanAvailWidth)) {
         ImGui::Spacing();
-        ImGui::TextWrapped("%s", sel->full_reg_path().c_str());
+        ImGui::PushTextWrapPos(pad_x + content_w);
+        ImGui::TextUnformatted(sel->full_reg_path().c_str());
+        ImGui::PopTextWrapPos();
         ImGui::Spacing();
         bool can_reg = (sel->hive != RegHive::StoreAppX && sel->hive != RegHive::GameLauncher && sel->hive != RegHive::Portable && !has_hunter_portable_);
         if (can_reg && ImGui::Button("Open in Regedit", ImVec2(130.0f, 26.0f))) {
