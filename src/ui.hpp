@@ -66,6 +66,7 @@ private:
     void poll_async_tasks();
     void poll_hunter_mode();
     void apply_target_to_selection(const HunterTarget& tgt, const char* source_label);
+    void select_app_id(const std::string& id);
     void rebuild_filtered_indices();
     void handle_shortcuts();
 
@@ -86,13 +87,14 @@ private:
     ImVec4 accent_color() const;
     ImVec4 accent_hover_color() const;
 
+    void draw_window_titlebar(float dt);
     void draw_top_bar();
-    void draw_workspace_bar();
+    bool draw_workspace_bar(float dt);
     void draw_hunter_banner();
     void draw_update_banner(float dt);
     bool draw_filter_bar(float dt);
     void draw_app_table(float dt, float drawer_width, float bottom_reserve);
-    void draw_details_drawer(float drawer_width, float bottom_reserve);
+    void draw_details_drawer(float dt, float drawer_width, float bottom_reserve);
     void draw_batch_bar(float batch_bar_height);
     void draw_startup_view(float bottom_reserve);
     void draw_extensions_view(float bottom_reserve);
@@ -121,7 +123,7 @@ private:
     std::vector<InstalledApp> apps_;
     std::vector<int> filtered_indices_;
     std::vector<char> available_drives_;
-    char drive_filter_ = 0; // 0 = All Drives
+    char drive_filter_ = 0;
     std::string selected_id_;
     InstalledApp hunter_portable_app_;
     bool has_hunter_portable_ = false;
@@ -219,17 +221,30 @@ private:
     bool is_downloading_update_ = false;
     bool should_quit_ = false;
 
+    // Springs & smooth animation states
     SpringFloat drawer_spring_;
+    float drawer_content_alpha_ = 1.0f;
     SpringFloat batch_bar_spring_;
     SpringFloat update_banner_spring_;
+
+    SpringFloat ws_pill_x_;
+    SpringFloat ws_pill_w_;
+    bool ws_pill_initialized_ = false;
+
     SpringFloat tab_pill_x_;
     SpringFloat tab_pill_w_;
     bool tab_pill_initialized_ = false;
 
+    SpringFloat drv_pill_x_;
+    SpringFloat drv_pill_w_;
+    bool drv_pill_initialized_ = false;
+
+    float title_btn_hover_[3] = { 0.0f, 0.0f, 0.0f };
     float scan_bar_anim_ = 0.0f;
     float update_bar_anim_ = 0.0f;
     float shimmer_time_ = 0.0f;
     std::unordered_map<std::string, float> row_hover_anim_;
+    std::unordered_map<std::string, float> btn_hover_anim_;
     std::vector<Toast> toasts_;
 
     uint64_t shown_size_kb_ = 0;

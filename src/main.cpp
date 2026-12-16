@@ -9,6 +9,7 @@
 #include "win_utils.hpp"
 
 #include <Windows.h>
+#include <windowsx.h>
 #include <d3d11.h>
 #include <dwmapi.h>
 #include <dxgi1_4.h>
@@ -20,6 +21,7 @@
 #include <imgui_impl_win32.h>
 
 #include <chrono>
+#include <cmath>
 #include <string>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -102,16 +104,104 @@ struct D3DContext {
 D3DContext g_d3d;
 std::wstring g_pending_drop_path;
 
+void apply_rounded_window_frame(HWND hwnd) {
+    if (!hwnd) return;
+
+    // Windows 11 native DWM rounded corners (silently ignored on Windows 10)
+    constexpr DWORD kDwmwaWindowCornerPreference = 33;
+    constexpr DWORD kDwmwcpRound = 2;
+    DWORD pref = kDwmwcpRound;
+    DwmSetWindowAttribute(hwnd, kDwmwaWindowCornerPreference, &pref, sizeof(pref));
+
+    // Soft native DWM shadow around borderless window
+    MARGINS shadow = { 1, 1, 1, 1 };
+    DwmExtendFrameIntoClientArea(hwnd, &shadow);
+
+    // Cross-version rounded region (clips corners cleanly on Windows 10 & Windows 11)
+    if (IsZoomed(hwnd)) {
+        SetWindowRgn(hwnd, nullptr, TRUE);
+        return;
+    }
+
+    RECT rc{};
+    if (!GetWindowRect(hwnd, &rc)) return;
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return;
+
+    float dpi_scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+    if (dpi_scale < 1.0f) dpi_scale = 1.0f;
+    int radius = static_cast<int>(std::lround(13.0f * dpi_scale));
+
+    HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius * 2, radius * 2);
+    if (rgn) {
+        if (!SetWindowRgn(hwnd, rgn, TRUE)) {
+            DeleteObject(rgn);
+        }
+    }
+}
+
 LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) {
         return TRUE;
     }
 
     switch (msg) {
+        case WM_NCCALCSIZE: {
+            if (wp == TRUE) {
+                auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lp);
+                if (IsZoomed(hwnd)) {
+                    HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    MONITORINFO mi{};
+                    mi.cbSize = sizeof(mi);
+                    if (GetMonitorInfoW(mon, &mi)) {
+                        params->rgrc[0] = mi.rcWork;
+                    }
+                }
+                return 0;
+            }
+            break;
+        }
+        case WM_NCHITTEST: {
+            LRESULT hit = DefWindowProcW(hwnd, msg, wp, lp);
+            if (hit != HTCLIENT) return hit;
+
+            if (!IsZoomed(hwnd)) {
+                RECT rc{};
+                GetWindowRect(hwnd, &rc);
+                int x = GET_X_LPARAM(lp);
+                int y = GET_Y_LPARAM(lp);
+                constexpr int kBorder = 6;
+
+                bool left   = (x >= rc.left && x < rc.left + kBorder);
+                bool right  = (x <= rc.right && x > rc.right - kBorder);
+                bool top    = (y >= rc.top && y < rc.top + kBorder);
+                bool bottom = (y <= rc.bottom && y > rc.bottom - kBorder);
+
+                if (top && left)     return HTTOPLEFT;
+                if (top && right)    return HTTOPRIGHT;
+                if (bottom && left)  return HTBOTTOMLEFT;
+                if (bottom && right) return HTBOTTOMRIGHT;
+                if (left)            return HTLEFT;
+                if (right)           return HTRIGHT;
+                if (top)             return HTTOP;
+                if (bottom)          return HTBOTTOM;
+            }
+            return HTCLIENT;
+        }
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
             mmi->ptMinTrackSize.x = 880;
             mmi->ptMinTrackSize.y = 520;
+            HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(mi);
+            if (GetMonitorInfoW(mon, &mi)) {
+                mmi->ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
+                mmi->ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
+                mmi->ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
+                mmi->ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+            }
             return 0;
         }
         case WM_DROPFILES: {
@@ -130,6 +220,7 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp != SIZE_MINIMIZED) {
                 g_d3d.pending_w = LOWORD(lp);
                 g_d3d.pending_h = HIWORD(lp);
+                apply_rounded_window_frame(hwnd);
             }
             return 0;
         case WM_DESTROY:
@@ -137,12 +228,6 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
-}
-
-void enable_dark_titlebar(HWND hwnd) {
-    BOOL dark = TRUE;
-    constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
-    DwmSetWindowAttribute(hwnd, kDwmwaUseImmersiveDarkMode, &dark, sizeof(dark));
 }
 
 } // namespace
@@ -169,7 +254,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
-    wc.style = CS_CLASSDC;
+    wc.style = CS_CLASSDC | CS_DBLCLKS;
     wc.lpfnWndProc = wnd_proc;
     wc.hInstance = instance;
     wc.hIcon = icon_big;
@@ -185,9 +270,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         win_title += L" [ADMIN]";
     }
 
+    DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN;
     HWND hwnd = CreateWindowExW(
         0, wc.lpszClassName, win_title.c_str(),
-        WS_OVERLAPPEDWINDOW,
+        style,
         CW_USEDEFAULT, CW_USEDEFAULT, initial_settings.window_w, initial_settings.window_h,
         nullptr, nullptr, instance, nullptr
     );
@@ -196,7 +282,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         return 1;
     }
 
-    enable_dark_titlebar(hwnd);
+    apply_rounded_window_frame(hwnd);
     DragAcceptFiles(hwnd, TRUE);
 
     if (!g_d3d.create(hwnd)) {
@@ -285,7 +371,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         bool animating = ui.render(dt);
 
         ImGui::Render();
-        constexpr float clear_color[4] = { 0.071f, 0.090f, 0.122f, 1.0f };
+        constexpr float clear_color[4] = { 0.067f, 0.086f, 0.122f, 1.0f };
         ID3D11RenderTargetView* rtv = g_d3d.rtv.Get();
         g_d3d.context->OMSetRenderTargets(1, &rtv, nullptr);
         g_d3d.context->ClearRenderTargetView(rtv, clear_color);
