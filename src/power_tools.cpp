@@ -538,10 +538,12 @@ bool try_run_cli(int& out_exit_code) {
         return false;
     }
 
-    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+    DWORD out_type = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE));
+    DWORD err_type = GetFileType(GetStdHandle(STD_ERROR_HANDLE));
+    if ((out_type == FILE_TYPE_UNKNOWN || err_type == FILE_TYPE_UNKNOWN) && AttachConsole(ATTACH_PARENT_PROCESS)) {
         FILE* fp = nullptr;
-        freopen_s(&fp, "CONOUT$", "w", stdout);
-        freopen_s(&fp, "CONOUT$", "w", stderr);
+        if (out_type == FILE_TYPE_UNKNOWN) freopen_s(&fp, "CONOUT$", "w", stdout);
+        if (err_type == FILE_TYPE_UNKNOWN) freopen_s(&fp, "CONOUT$", "w", stderr);
     }
 
     if (flag_help) {

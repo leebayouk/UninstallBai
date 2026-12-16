@@ -279,7 +279,8 @@ void enumerate_steam_and_epic_games(std::vector<InstalledApp>& out, std::unorder
     }
 
     // 2. Epic Games Launcher manifests
-    fs::path epic_dir = L"C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data\\Manifests";
+    std::wstring prog_data = get_known_folder_w(FOLDERID_ProgramData);
+    fs::path epic_dir = prog_data.empty() ? fs::path(L"C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data\\Manifests") : (fs::path(prog_data) / L"Epic" / L"EpicGamesLauncher" / L"Data" / L"Manifests");
     std::error_code ec;
     if (fs::exists(epic_dir, ec) && fs::is_directory(epic_dir, ec)) {
         for (const auto& entry : fs::directory_iterator(epic_dir, fs::directory_options::skip_permission_denied, ec)) {

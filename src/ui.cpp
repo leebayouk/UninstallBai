@@ -9,7 +9,6 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
-#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -387,6 +386,7 @@ void AppUI::select_app_id(const std::string& id) {
     if (selected_id_ != id) {
         selected_id_ = id;
         if (!selected_id_.empty()) {
+            last_selected_id_ = selected_id_;
             drawer_content_alpha_ = 0.25f;
         }
     }
@@ -485,7 +485,6 @@ void AppUI::start_junk_scan() {
     junk_progress_.fraction.store(0.0f);
     junk_bar_anim_ = 0.0f;
     is_scanning_junk_ = true;
-    junk_scanned_once_ = true;
     junk_future_ = std::async(std::launch::async, [this]() {
         return scan_junk_items(junk_progress_);
     });
@@ -831,18 +830,9 @@ void AppUI::poll_async_tasks() {
         sig_cache_.clear();
         if (icons_) icons_->clear_entries();
 
-        orphan_count_ = 0;
-        store_count_ = 0;
-        game_count_ = 0;
-        portable_count_ = 0;
         std::set<char> drives;
-
         for (auto& a : apps_) {
             a.is_protected = settings_.protected_ids.contains(a.id);
-            if (a.is_orphan) ++orphan_count_;
-            if (a.hive == RegHive::StoreAppX) ++store_count_;
-            if (a.hive == RegHive::GameLauncher) ++game_count_;
-            if (a.hive == RegHive::Portable) ++portable_count_;
             if (a.drive_letter != 0) drives.insert(a.drive_letter);
         }
         available_drives_.assign(drives.begin(), drives.end());
@@ -875,11 +865,8 @@ void AppUI::poll_async_tasks() {
                     rebuild_filtered_indices();
                 } else {
                     shown_size_kb_ = 0;
-                    max_shown_size_kb_ = 1;
                     for (int idx : filtered_indices_) {
-                        uint64_t kb = apps_[idx].estimated_size_kb;
-                        shown_size_kb_ += kb;
-                        if (kb > max_shown_size_kb_) max_shown_size_kb_ = kb;
+                        shown_size_kb_ += apps_[idx].estimated_size_kb;
                     }
                 }
             }
@@ -1027,7 +1014,6 @@ void AppUI::rebuild_filtered_indices() {
     filtered_indices_.clear();
     filtered_indices_.reserve(apps_.size());
     shown_size_kb_ = 0;
-    max_shown_size_kb_ = 1;
 
     for (int i = 0; i < static_cast<int>(apps_.size()); ++i) {
         const auto& a = apps_[i];
@@ -1067,9 +1053,6 @@ void AppUI::rebuild_filtered_indices() {
         }
         filtered_indices_.push_back(i);
         shown_size_kb_ += a.estimated_size_kb;
-        if (a.estimated_size_kb > max_shown_size_kb_) {
-            max_shown_size_kb_ = a.estimated_size_kb;
-        }
     }
 
     std::sort(filtered_indices_.begin(), filtered_indices_.end(), [&](int ia, int ib) {
@@ -1161,7 +1144,7 @@ bool AppUI::render(float dt) {
         draw_app_table(dt, current_drawer_w, bottom_reserve);
         if (current_drawer_w > 8.0f) {
             ImGui::SameLine(0.0f, 0.0f);
-            draw_details_drawer(dt, current_drawer_w, bottom_reserve);
+            draw_details_drawer(current_drawer_w, bottom_reserve);
         }
         if (batch_bar_h > 4.0f) draw_batch_bar(batch_bar_h);
     } else if (workspace_ == WorkspaceTab::Startup) {
@@ -1228,7 +1211,7 @@ bool AppUI::render(float dt) {
 void AppUI::draw_window_titlebar(float dt) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float tb_h = 30.0f;
+    const float tb_h = std::round(30.0f * dpi_scale_);
 
     // Darker titlebar strip across the very top of the window
     dl->AddRectFilled(
@@ -1243,7 +1226,7 @@ void AppUI::draw_window_titlebar(float dt) {
         1.0f
     );
 
-    const float cap_btn_w = 42.0f;
+    const float cap_btn_w = std::round(42.0f * dpi_scale_);
     const float controls_w = cap_btn_w * 3.0f;
     const float drag_w = std::max(100.0f, vp->Size.x - controls_w);
 
@@ -1260,7 +1243,7 @@ void AppUI::draw_window_titlebar(float dt) {
     }
 
     // Small icon + title text inside the titlebar
-    const float icon_sz = 15.0f;
+    const float icon_sz = std::round(15.0f * dpi_scale_);
     ImVec2 ip(vp->Pos.x + 14.0f, vp->Pos.y + (tb_h - icon_sz) * 0.5f);
     ImTextureID brand_tex = icons_ ? icons_->brand_icon() : static_cast<ImTextureID>(0);
     if (brand_tex != static_cast<ImTextureID>(0)) {
@@ -1337,8 +1320,8 @@ void AppUI::draw_window_titlebar(float dt) {
 
 void AppUI::draw_top_bar() {
     const ImVec4 acc = accent_color();
-    const float bar_h = 30.0f;
-    const float emblem_sz = 26.0f;
+    const float bar_h = std::max(ImGui::GetFrameHeight(), std::round(30.0f * dpi_scale_));
+    const float emblem_sz = std::round(24.0f * dpi_scale_);
     ImVec2 emb_pos = ImGui::GetCursorScreenPos();
     emb_pos.y += (bar_h - emblem_sz) * 0.5f;
     ImTextureID brand_tex = icons_ ? icons_->brand_icon() : static_cast<ImTextureID>(0);
@@ -1848,8 +1831,15 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                     ImGuiSelectableFlags_AllowDoubleClick;
 
                 if (ImGui::Selectable("##row", is_selected, sel_flags, ImVec2(0.0f, row_h))) {
-                    if (ImGui::IsMouseDoubleClicked(0) && settings_.double_click_uninstall) {
-                        request_uninstall(app, false);
+                    if (ImGui::IsMouseDoubleClicked(0)) {
+                        if (settings_.double_click_uninstall) {
+                            request_uninstall(app, false);
+                        } else if (!is_selected) {
+                            has_hunter_portable_ = false;
+                            select_app_id(app.id);
+                            sync_note_buffer(app.id);
+                            start_signature_check(app);
+                        }
                     } else if (ImGui::GetIO().KeyCtrl) {
                         if (app.is_protected) {
                             push_toast(app.name + " is Protected (cannot batch-select).", kWarning);
@@ -2014,14 +2004,14 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
     ImGui::EndChild();
 }
 
-void AppUI::draw_details_drawer(float dt, float drawer_width, float bottom_reserve) {
-    (void)dt;
+void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
+    const std::string& active_id = selected_id_.empty() ? last_selected_id_ : selected_id_;
     InstalledApp* sel = nullptr;
-    if (has_hunter_portable_ && hunter_portable_app_.id == selected_id_) {
+    if (has_hunter_portable_ && hunter_portable_app_.id == active_id) {
         sel = &hunter_portable_app_;
-    } else {
+    } else if (!active_id.empty()) {
         for (auto& a : apps_) {
-            if (a.id == selected_id_) {
+            if (a.id == active_id) {
                 sel = &a;
                 break;
             }

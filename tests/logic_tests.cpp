@@ -140,6 +140,16 @@ void test_misc_helpers() {
     EXPECT(ub::sanitize_filename("!!!") == "backup");
 }
 
+
+void test_additional_edge_cases() {
+    EXPECT(ub::parse_semver("V2.10.0").major == 2 && ub::parse_semver("V2.10.0").minor == 10);
+    EXPECT(ub::extract_json_string(R"({"empty":"","num":5})", "empty").empty());
+    EXPECT(ub::parse_json_u64(R"({"InstallSize": "4096"})", "InstallSize") == 4096ULL);
+    EXPECT(ub::is_protected_path_utf8("c:/windows/system32/cmd.exe"));
+    EXPECT(!ub::is_protected_path_utf8("E:\\Apps\\MyUtility"));
+    EXPECT(ub::parse_winget_upgrade_output("No applicable upgrade found.\n").empty());
+}
+
 } // namespace
 
 int main() {
@@ -151,6 +161,7 @@ int main() {
     test_json_csv_url_vdf();
     test_winget_parser();
     test_misc_helpers();
+    test_additional_edge_cases();
 
     std::cout << "UninstallBaiLogicTests: " << g_passed << " passed, " << g_failed << " failed.\n";
     return g_failed == 0 ? 0 : 1;

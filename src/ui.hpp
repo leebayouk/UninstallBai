@@ -94,7 +94,7 @@ private:
     void draw_update_banner(float dt);
     bool draw_filter_bar(float dt);
     void draw_app_table(float dt, float drawer_width, float bottom_reserve);
-    void draw_details_drawer(float dt, float drawer_width, float bottom_reserve);
+    void draw_details_drawer(float drawer_width, float bottom_reserve);
     void draw_batch_bar(float batch_bar_height);
     void draw_startup_view(float bottom_reserve);
     void draw_extensions_view(float bottom_reserve);
@@ -125,6 +125,7 @@ private:
     std::vector<char> available_drives_;
     char drive_filter_ = 0;
     std::string selected_id_;
+    std::string last_selected_id_;
     InstalledApp hunter_portable_app_;
     bool has_hunter_portable_ = false;
 
@@ -171,7 +172,6 @@ private:
     std::future<std::vector<JunkItem>> junk_future_;
     std::vector<JunkItem> junk_items_;
     bool is_scanning_junk_ = false;
-    bool junk_scanned_once_ = false;
     float junk_bar_anim_ = 0.0f;
 
     // History state
@@ -248,11 +248,6 @@ private:
     std::vector<Toast> toasts_;
 
     uint64_t shown_size_kb_ = 0;
-    uint64_t max_shown_size_kb_ = 1;
-    int orphan_count_ = 0;
-    int store_count_ = 0;
-    int game_count_ = 0;
-    int portable_count_ = 0;
 };
 
 } // namespace ub

@@ -228,7 +228,8 @@ void scan_scheduled_tasks_leftovers(
     ScanProgress& progress
 ) {
     if (progress.cancel.load()) return;
-    fs::path tasks_root = L"C:\\Windows\\System32\\Tasks";
+    std::wstring sys_dir = get_known_folder_w(FOLDERID_System);
+    fs::path tasks_root = sys_dir.empty() ? fs::path(L"C:\\Windows\\System32\\Tasks") : (fs::path(sys_dir) / L"Tasks");
     std::error_code ec;
     if (!fs::exists(tasks_root, ec) || !fs::is_directory(tasks_root, ec)) return;
 

@@ -14,12 +14,6 @@ inline float exp_decay(float current, float target, float speed, float dt) {
     return target + (current - target) * std::exp(-speed * dt);
 }
 
-inline float ease_out_cubic(float t) {
-    t = std::clamp(t, 0.0f, 1.0f);
-    float inv = 1.0f - t;
-    return 1.0f - inv * inv * inv;
-}
-
 struct SpringFloat {
     float value = 0.0f;
     float velocity = 0.0f;
