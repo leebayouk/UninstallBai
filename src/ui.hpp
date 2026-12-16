@@ -87,8 +87,7 @@ private:
     ImVec4 accent_color() const;
     ImVec4 accent_hover_color() const;
 
-    void draw_window_titlebar(float dt);
-    void draw_top_bar();
+    void draw_top_bar(float dt);
     bool draw_workspace_bar(float dt);
     void draw_hunter_banner();
     void draw_update_banner(float dt);

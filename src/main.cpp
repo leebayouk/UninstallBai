@@ -169,8 +169,8 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 float dpi_scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
                 if (dpi_scale < 1.0f) dpi_scale = 1.0f;
 
-                int cap_w = static_cast<int>(std::lround(132.0f * dpi_scale));
-                int cap_h = static_cast<int>(std::lround(32.0f * dpi_scale));
+                int cap_w = static_cast<int>(std::lround(140.0f * dpi_scale));
+                int cap_h = static_cast<int>(std::lround(46.0f * dpi_scale));
                 bool in_caption_btns = (x >= rc.right - cap_w && y < rc.top + cap_h);
                 if (in_caption_btns) return HTCLIENT;
 
