@@ -107,17 +107,12 @@ std::wstring g_pending_drop_path;
 void apply_rounded_window_frame(HWND hwnd) {
     if (!hwnd) return;
 
-    // Windows 11 native DWM rounded corners (silently ignored on Windows 10)
+    // Windows 11 native DWM rounded corners (ignored on Windows 10)
     constexpr DWORD kDwmwaWindowCornerPreference = 33;
     constexpr DWORD kDwmwcpRound = 2;
     DWORD pref = kDwmwcpRound;
     DwmSetWindowAttribute(hwnd, kDwmwaWindowCornerPreference, &pref, sizeof(pref));
 
-    // Soft native DWM shadow around borderless window
-    MARGINS shadow = { 1, 1, 1, 1 };
-    DwmExtendFrameIntoClientArea(hwnd, &shadow);
-
-    // Cross-version rounded region (clips corners cleanly on Windows 10 & Windows 11)
     if (IsZoomed(hwnd)) {
         SetWindowRgn(hwnd, nullptr, TRUE);
         return;
@@ -131,7 +126,7 @@ void apply_rounded_window_frame(HWND hwnd) {
 
     float dpi_scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
     if (dpi_scale < 1.0f) dpi_scale = 1.0f;
-    int radius = static_cast<int>(std::lround(13.0f * dpi_scale));
+    int radius = static_cast<int>(std::lround(12.0f * dpi_scale));
 
     HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius * 2, radius * 2);
     if (rgn) {
@@ -171,11 +166,20 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 GetWindowRect(hwnd, &rc);
                 int x = GET_X_LPARAM(lp);
                 int y = GET_Y_LPARAM(lp);
-                constexpr int kBorder = 6;
+                float dpi_scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+                if (dpi_scale < 1.0f) dpi_scale = 1.0f;
+
+                int cap_w = static_cast<int>(std::lround(132.0f * dpi_scale));
+                int cap_h = static_cast<int>(std::lround(32.0f * dpi_scale));
+                bool in_caption_btns = (x >= rc.right - cap_w && y < rc.top + cap_h);
+                if (in_caption_btns) return HTCLIENT;
+
+                constexpr int kBorder = 5;
+                constexpr int kTopBorder = 3;
 
                 bool left   = (x >= rc.left && x < rc.left + kBorder);
                 bool right  = (x <= rc.right && x > rc.right - kBorder);
-                bool top    = (y >= rc.top && y < rc.top + kBorder);
+                bool top    = (y >= rc.top && y < rc.top + kTopBorder);
                 bool bottom = (y <= rc.bottom && y > rc.bottom - kBorder);
 
                 if (top && left)     return HTTOPLEFT;
@@ -270,7 +274,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         win_title += L" [ADMIN]";
     }
 
-    DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN;
+    DWORD style = WS_POPUP | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN;
     HWND hwnd = CreateWindowExW(
         0, wc.lpszClassName, win_title.c_str(),
         style,

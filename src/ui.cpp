@@ -1123,7 +1123,9 @@ bool AppUI::render(float dt) {
         ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoResize |
         ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoBringToFrontOnFocus;
+        ImGuiWindowFlags_NoBringToFrontOnFocus |
+        ImGuiWindowFlags_NoScrollbar |
+        ImGuiWindowFlags_NoScrollWithMouse;
 
     ImGui::Begin("##UninstallBaiRoot", nullptr, root_flags);
 
@@ -1187,7 +1189,7 @@ bool AppUI::render(float dt) {
     // Crisp 1px rounded outer window border when restored (matches rounded region)
     if (!hwnd_ || !IsZoomed(hwnd_)) {
         ImDrawList* fg = ImGui::GetForegroundDrawList();
-        float radius = 13.0f * dpi_scale_;
+        float radius = 12.0f * dpi_scale_;
         fg->AddRect(
             ImVec2(vp->Pos.x + 0.5f, vp->Pos.y + 0.5f),
             ImVec2(vp->Pos.x + vp->Size.x - 0.5f, vp->Pos.y + vp->Size.y - 0.5f),
@@ -1253,6 +1255,8 @@ void AppUI::draw_window_titlebar(float dt) {
     } else if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0, 2.0f) && hwnd_) {
         ReleaseCapture();
         SendMessageW(hwnd_, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+        // Windows consumes WM_LBUTTONUP during the modal move loop; reset ImGui mouse state so clicks stay responsive
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
     }
 
     // Small icon + title text inside the titlebar
@@ -1381,18 +1385,21 @@ void AppUI::draw_top_bar() {
         ImGui::PopStyleColor(4);
     }
 
-    const float search_w = 235.0f;
     const bool has_search = (search_buf_[0] != '\0');
     const float clear_w = has_search ? 22.0f : 0.0f;
-    const float hunter_w = 82.0f;
-    const float updates_w = 90.0f;
-    const float icons_w = 30.0f * 3.0f + 8.0f;
-    const float right_w = search_w + (has_search ? (clear_w + 4.0f) : 0.0f) + 12.0f + hunter_w + 4.0f + updates_w + 10.0f + icons_w;
+    const float hunter_w = 43.0f + ImGui::CalcTextSize("Hunter").x;
+    const float updates_w = 43.0f + ImGui::CalcTextSize("Updates").x;
+    const float icons_w = bar_h * 3.0f + 8.0f;
+    const float controls_only_w = (has_search ? (clear_w + 4.0f) : 0.0f) + 12.0f + hunter_w + 4.0f + updates_w + 10.0f + icons_w;
 
     float left_end = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
+    float max_search_w = std::max(120.0f, ImGui::GetWindowWidth() - left_end - controls_only_w - 32.0f);
+    const float search_w = std::min(235.0f * dpi_scale_, max_search_w);
+    const float right_w = search_w + controls_only_w;
+
     float target_x = ImGui::GetWindowWidth() - right_w - 14.0f;
-    if (target_x > left_end + 14.0f) ImGui::SameLine(target_x);
-    else ImGui::SameLine(0.0f, 12.0f);
+    if (target_x > left_end + 12.0f) ImGui::SameLine(target_x);
+    else ImGui::SameLine(0.0f, 10.0f);
 
     if (focus_search_) {
         ImGui::SetKeyboardFocusHere();
@@ -1666,7 +1673,11 @@ bool AppUI::draw_filter_bar(float dt) {
 
         ImGui::SameLine(0.0f, 10.0f);
         ImVec2 grp_start = ImGui::GetCursorScreenPos();
-        float est_w = 34.0f + static_cast<float>(available_drives_.size()) * 32.0f;
+        float est_w = 12.0f + ImGui::CalcTextSize("All").x + 12.0f;
+        for (char d : available_drives_) {
+            char tmp_d[4] = { d, ':', '\0', '\0' };
+            est_w += ImGui::CalcTextSize(".").x + ImGui::CalcTextSize(tmp_d).x + 14.0f;
+        }
         dl->AddRectFilled(grp_start, ImVec2(grp_start.x + est_w, grp_start.y + pill_h), color_to_u32(kBgControl), 6.0f);
         dl->AddRect(grp_start, ImVec2(grp_start.x + est_w, grp_start.y + pill_h), color_to_u32(kBorderSoft), 6.0f);
 
