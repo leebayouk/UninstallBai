@@ -3,7 +3,7 @@
 #include <atomic>
 #include <string>
 
-namespace sb {
+namespace ub {
 
 struct UpdateInfo {
     bool available = false;
@@ -28,4 +28,4 @@ void cleanup_previous_update_files();
 UpdateInfo check_for_updates(const std::string& current_version, const std::string& github_repo);
 UpdateApplyResult download_and_apply_update(const UpdateInfo& info, UpdateDownloadProgress& progress);
 
-} // namespace sb
+} // namespace ub

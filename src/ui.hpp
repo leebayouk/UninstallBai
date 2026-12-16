@@ -17,7 +17,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace sb {
+namespace ub {
 
 enum class WorkspaceTab {
     Apps,
@@ -90,7 +90,6 @@ private:
     void draw_hunter_banner();
     void draw_update_banner(float dt);
     bool draw_filter_bar(float dt);
-    void draw_drive_and_storage_bar();
     void draw_app_table(float dt, float drawer_width, float bottom_reserve);
     void draw_details_drawer(float drawer_width, float bottom_reserve);
     void draw_batch_bar(float batch_bar_height);
@@ -158,8 +157,7 @@ private:
     bool snap_is_compare_ = false;
 
     // WinGet upgrades state
-    std::future<std::vector<WingetUpgradeInfo>> winget_future_;
-    std::string winget_err_;
+    std::future<WingetCheckResult> winget_future_;
     bool is_checking_winget_ = false;
     int winget_updates_found_ = 0;
 
@@ -239,4 +237,4 @@ private:
     int portable_count_ = 0;
 };
 
-} // namespace sb
+} // namespace ub

@@ -5,7 +5,7 @@
 #include <cmath>
 #include <string>
 
-namespace sb {
+namespace ub {
 
 inline float exp_decay(float current, float target, float speed, float dt) {
     if (std::fabs(current - target) < 0.0005f) {
@@ -54,4 +54,4 @@ struct Toast {
     SpringFloat anim;
 };
 
-} // namespace sb
+} // namespace ub

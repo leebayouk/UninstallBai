@@ -10,7 +10,7 @@
 #include <string>
 #include <unordered_map>
 
-namespace sb {
+namespace ub {
 
 class IconCache {
 public:
@@ -37,4 +37,4 @@ private:
     bool pending_loads_ = false;
 };
 
-} // namespace sb
+} // namespace ub

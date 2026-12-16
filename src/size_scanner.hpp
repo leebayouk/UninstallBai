@@ -9,7 +9,7 @@
 #include <thread>
 #include <vector>
 
-namespace sb {
+namespace ub {
 
 struct SizeResult {
     std::string id;
@@ -50,4 +50,4 @@ private:
     std::vector<SizeResult> queue_;
 };
 
-} // namespace sb
+} // namespace ub

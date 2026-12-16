@@ -1,5 +1,5 @@
 #include "icon_cache.hpp"
-#include "registry_scanner.hpp"
+#include "win_utils.hpp"
 #include "resource.hpp"
 
 #include <shellapi.h>
@@ -7,31 +7,18 @@
 #include <cctype>
 #include <vector>
 
-namespace sb {
+namespace ub {
 
 namespace {
 
 using Microsoft::WRL::ComPtr;
-
-std::wstring expand_env(const std::wstring& s) {
-    if (s.find(L'%') == std::wstring::npos) return s;
-    DWORD needed = ExpandEnvironmentStringsW(s.c_str(), nullptr, 0);
-    if (needed > 1) {
-        std::wstring out(needed, L'\0');
-        if (ExpandEnvironmentStringsW(s.c_str(), out.data(), needed) > 0) {
-            while (!out.empty() && out.back() == L'\0') out.pop_back();
-            return out;
-        }
-    }
-    return s;
-}
 
 bool parse_icon_spec(const std::string& raw_utf8, std::wstring& out_path, int& out_index) {
     out_path.clear();
     out_index = 0;
     if (raw_utf8.empty()) return false;
 
-    std::wstring s = expand_env(utf8_to_wide(raw_utf8));
+    std::wstring s = expand_env_w(utf8_to_wide(raw_utf8));
     while (!s.empty() && s.front() == L' ') s.erase(s.begin());
     while (!s.empty() && s.back() == L' ') s.pop_back();
     if (s.empty()) return false;
@@ -56,7 +43,7 @@ bool parse_icon_spec(const std::string& raw_utf8, std::wstring& out_path, int& o
 
 std::wstring extract_exe_from_cmd(const std::string& cmd_utf8) {
     if (cmd_utf8.empty()) return {};
-    std::wstring cmd = expand_env(utf8_to_wide(cmd_utf8));
+    std::wstring cmd = expand_env_w(utf8_to_wide(cmd_utf8));
     std::wstring path;
     if (!cmd.empty() && cmd.front() == L'"') {
         size_t q = cmd.find(L'"', 1);
@@ -283,4 +270,4 @@ ComPtr<ID3D11ShaderResourceView> IconCache::create_srv_from_hicon(HICON hicon) {
     return srv;
 }
 
-} // namespace sb
+} // namespace ub

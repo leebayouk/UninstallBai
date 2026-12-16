@@ -7,7 +7,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace sb {
+namespace ub {
 
 struct AppSettings {
     int window_w = 1140;
@@ -30,7 +30,7 @@ bool save_settings(const AppSettings& s);
 
 std::vector<HistoryEntry> load_history();
 void append_history(const std::string& action, const std::string& target, uint64_t freed_bytes, const std::string& backup_path = {});
-std::string backup_registry_key_to_file(const std::string& reg_full_path, const std::string& label);
+std::string backup_registry_key_to_file(const std::string& reg_full_path, const std::string& label, bool is_wow32 = false);
 bool restore_registry_backup(const std::string& reg_file_path);
 
-} // namespace sb
+} // namespace ub

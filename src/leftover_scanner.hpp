@@ -4,7 +4,7 @@
 #include <atomic>
 #include <vector>
 
-namespace sb {
+namespace ub {
 
 struct ScanProgress {
     std::atomic<float> fraction{0.0f};
@@ -23,4 +23,4 @@ CleanReport delete_leftovers(
     bool use_recycle_bin
 );
 
-} // namespace sb
+} // namespace ub

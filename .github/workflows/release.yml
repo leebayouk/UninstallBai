@@ -1,4 +1,4 @@
-name: Build and Release SweepBai
+name: Build and Release UninstallBai
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version number (example: 1.0.1)'
+        description: 'Version number (example: 1.2.0)'
         required: true
-        default: '1.0.1'
+        default: '1.2.0'
 
 permissions:
   contents: write
@@ -36,31 +36,50 @@ jobs:
           $lines = @(
             '#pragma once',
             '',
-            'namespace sb {',
+            'namespace ub {',
             '',
             "inline constexpr const char* kAppVersion = `"$ver`";",
             "inline constexpr const char* kGithubRepo = `"$repo`";",
             '',
-            '} // namespace sb',
+            '} // namespace ub',
             ''
           )
           $utf8NoBom = New-Object System.Text.UTF8Encoding $false
           [System.IO.File]::WriteAllText((Join-Path $PWD "src\version.hpp"), ($lines -join "`n"), $utf8NoBom)
 
-      - name: Build SweepBai (x64 Release)
+      - name: Build UninstallBai and Unit Tests (x64 Release)
         shell: pwsh
         run: |
           cmake -S . -B build -A x64
           cmake --build build --config Release
 
+      - name: Run Unit Tests
+        shell: pwsh
+        run: |
+          ctest --test-dir build -C Release --output-on-failure
+
+      - name: Smoke Test CLI Mode
+        shell: pwsh
+        run: |
+          $exe = "build\Release\UninstallBai.exe"
+          & $exe --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe --export "build\Release\cli_smoke.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "build\Release\cli_smoke.json")) {
+            Write-Error "CLI smoke test did not produce cli_smoke.json"
+            exit 1
+          }
+          Remove-Item "build\Release\cli_smoke.json" -Force
+
       - name: Generate SHA-256 checksum
         shell: pwsh
         run: |
-          $exe = "build\Release\SweepBai.exe"
-          $sha = "build\Release\SweepBai.exe.sha256"
+          $exe = "build\Release\UninstallBai.exe"
+          $sha = "build\Release\UninstallBai.exe.sha256"
           $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
           $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-          [System.IO.File]::WriteAllText((Join-Path $PWD $sha), "$hash  SweepBai.exe`n", $utf8NoBom)
+          [System.IO.File]::WriteAllText((Join-Path $PWD $sha), "$hash  UninstallBai.exe`n", $utf8NoBom)
 
       - name: Publish GitHub Release
         shell: pwsh
@@ -73,7 +92,7 @@ jobs:
           $exists = ($LASTEXITCODE -eq 0)
           $ErrorActionPreference = 'Stop'
           if ($exists) {
-            gh release upload $tag "build\Release\SweepBai.exe" "build\Release\SweepBai.exe.sha256" --clobber
+            gh release upload $tag "build\Release\UninstallBai.exe" "build\Release\UninstallBai.exe.sha256" --clobber
           } else {
-            gh release create $tag "build\Release\SweepBai.exe" "build\Release\SweepBai.exe.sha256" --title "SweepBai $tag" --generate-notes
+            gh release create $tag "build\Release\UninstallBai.exe" "build\Release\UninstallBai.exe.sha256" --title "UninstallBai $tag" --generate-notes
           }

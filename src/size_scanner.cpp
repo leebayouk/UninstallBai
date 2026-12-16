@@ -1,5 +1,6 @@
 #include "size_scanner.hpp"
-#include "registry_scanner.hpp"
+#include "logic.hpp"
+#include "win_utils.hpp"
 
 #include <Windows.h>
 #include <algorithm>
@@ -10,16 +11,9 @@
 
 namespace fs = std::filesystem;
 
-namespace sb {
+namespace ub {
 
 namespace {
-
-std::string to_lower_ascii(std::string s) {
-    for (char& c : s) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    return s;
-}
 
 bool is_unsafe_size_root(const std::wstring& wpath) {
     std::string lower = to_lower_ascii(wide_to_utf8(wpath));
@@ -51,16 +45,7 @@ bool is_unsafe_size_root(const std::wstring& wpath) {
 std::wstring extract_exe_path(const std::string& raw_utf8) {
     if (raw_utf8.empty()) return {};
     std::wstring s = utf8_to_wide(raw_utf8);
-    if (s.find(L'%') != std::wstring::npos) {
-        DWORD needed = ExpandEnvironmentStringsW(s.c_str(), nullptr, 0);
-        if (needed > 1) {
-            std::wstring exp(needed, L'\0');
-            if (ExpandEnvironmentStringsW(s.c_str(), exp.data(), needed) > 0) {
-                while (!exp.empty() && exp.back() == L'\0') exp.pop_back();
-                s = std::move(exp);
-            }
-        }
-    }
+    s = expand_env_w(s);
 
     // Strip trailing icon index ",0" if present
     size_t comma = s.rfind(L',');
@@ -278,4 +263,4 @@ bool SizeScanner::poll_results(std::vector<SizeResult>& out) {
     return true;
 }
 
-} // namespace sb
+} // namespace ub

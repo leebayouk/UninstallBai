@@ -4,6 +4,7 @@
 #include "resource.hpp"
 #include "settings.hpp"
 #include "ui.hpp"
+#include "win_utils.hpp"
 
 #include <Windows.h>
 #include <d3d11.h>
@@ -113,9 +114,12 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_DROPFILES: {
             HDROP drop = reinterpret_cast<HDROP>(wp);
-            wchar_t path_buf[MAX_PATH]{};
-            if (DragQueryFileW(drop, 0, path_buf, MAX_PATH) > 0) {
-                g_pending_drop_path = path_buf;
+            UINT needed = DragQueryFileW(drop, 0, nullptr, 0);
+            if (needed > 0 && needed < 32768) {
+                std::wstring path_buf(needed, L'\0');
+                if (DragQueryFileW(drop, 0, path_buf.data(), needed + 1) > 0) {
+                    g_pending_drop_path = std::move(path_buf);
+                }
             }
             DragFinish(drop);
             return 0;
@@ -145,7 +149,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
     int cli_exit = 0;
-    if (sb::try_run_cli(cli_exit)) {
+    if (ub::try_run_cli(cli_exit)) {
         CoUninitialize();
         return cli_exit;
     }
@@ -169,13 +173,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     wc.hIcon = icon_big;
     wc.hIconSm = icon_sm;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = L"SweepBaiWindowClass";
+    wc.lpszClassName = L"UninstallBaiWindowClass";
     RegisterClassExW(&wc);
 
-    sb::AppSettings initial_settings = sb::load_settings();
+    ub::AppSettings initial_settings = ub::load_settings();
 
     HWND hwnd = CreateWindowExW(
-        0, wc.lpszClassName, L"SweepBai Uninstaller",
+        0, wc.lpszClassName, L"UninstallBai",
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, initial_settings.window_w, initial_settings.window_h,
         nullptr, nullptr, instance, nullptr
@@ -212,10 +216,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         io.Fonts->AddFontDefault();
     }
 
-    sb::IconCache icons;
+    ub::IconCache icons;
     icons.init(g_d3d.device.Get(), instance);
 
-    sb::AppUI ui;
+    ub::AppUI ui;
     ui.set_window_handle(hwnd);
     ui.set_icon_cache(&icons);
     ui.load_initial_settings(initial_settings);
@@ -271,7 +275,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         bool animating = ui.render(dt);
 
         ImGui::Render();
-        constexpr float clear_color[4] = { 0.047f, 0.055f, 0.075f, 1.0f };
+        constexpr float clear_color[4] = { 0.055f, 0.075f, 0.102f, 1.0f };
         ID3D11RenderTargetView* rtv = g_d3d.rtv.Get();
         g_d3d.context->OMSetRenderTargets(1, &rtv, nullptr);
         g_d3d.context->ClearRenderTargetView(rtv, clear_color);
@@ -292,17 +296,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     }
 
     {
-        sb::AppSettings final_settings = ui.settings();
-        RECT rc{};
-        if (GetWindowRect(hwnd, &rc)) {
-            int w = rc.right - rc.left;
-            int h = rc.bottom - rc.top;
-            if (w >= 840 && h >= 500) {
-                final_settings.window_w = w;
-                final_settings.window_h = h;
-            }
+        ub::AppSettings final_settings = ui.settings();
+        int w = 0, h = 0;
+        if (ub::get_normal_window_size(hwnd, w, h)) {
+            final_settings.window_w = w;
+            final_settings.window_h = h;
         }
-        sb::save_settings(final_settings);
+        ub::save_settings(final_settings);
     }
     icons.shutdown();
     ImGui_ImplDX11_Shutdown();
@@ -311,6 +311,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
 
     DestroyWindow(hwnd);
     UnregisterClassW(wc.lpszClassName, instance);
+    if (icon_big) DestroyIcon(icon_big);
+    if (icon_sm)  DestroyIcon(icon_sm);
     CoUninitialize();
     return 0;
 }

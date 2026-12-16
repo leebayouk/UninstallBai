@@ -1,11 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
-project(SweepBai LANGUAGES CXX)
+project(UninstallBai LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(FetchContent)
+include(CTest)
 
 FetchContent_Declare(
     imgui
@@ -28,8 +29,9 @@ target_include_directories(imgui_d3d11 PUBLIC
     ${imgui_SOURCE_DIR}/backends
 )
 
-add_executable(SweepBai WIN32
+add_executable(UninstallBai WIN32
     src/main.cpp
+    src/win_utils.cpp
     src/settings.cpp
     src/registry_scanner.cpp
     src/leftover_scanner.cpp
@@ -39,10 +41,10 @@ add_executable(SweepBai WIN32
     src/icon_cache.cpp
     src/size_scanner.cpp
     src/ui.cpp
-    assets/sweepbai.rc
+    assets/uninstallbai.rc
 )
 
-target_link_libraries(SweepBai PRIVATE
+target_link_libraries(UninstallBai PRIVATE
     imgui_d3d11
     d3d11
     dxgi
@@ -60,25 +62,34 @@ target_link_libraries(SweepBai PRIVATE
     crypt32
 )
 
-target_compile_definitions(SweepBai PRIVATE
+target_compile_definitions(UninstallBai PRIVATE
     UNICODE
     _UNICODE
     NOMINMAX
     WIN32_LEAN_AND_MEAN
 )
 
+add_executable(UninstallBaiTests
+    tests/logic_tests.cpp
+)
+add_test(NAME UninstallBaiLogicTests COMMAND UninstallBaiTests)
+
 if(MSVC)
-    target_compile_options(SweepBai PRIVATE
+    target_compile_options(UninstallBai PRIVATE
         /W4 /permissive- /utf-8
         $<$<CONFIG:Release>:/O2 /GL>
     )
-    target_link_options(SweepBai PRIVATE
+    target_link_options(UninstallBai PRIVATE
         $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>
     )
-    set_property(TARGET SweepBai PROPERTY
+    target_compile_options(UninstallBaiTests PRIVATE /W4 /permissive- /utf-8)
+    set_property(TARGET UninstallBai PROPERTY
         MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
     )
     set_property(TARGET imgui_d3d11 PROPERTY
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+    )
+    set_property(TARGET UninstallBaiTests PROPERTY
         MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
     )
 endif()

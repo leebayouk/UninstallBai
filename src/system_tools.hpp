@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace sb {
+namespace ub {
 
 // UAC Elevation
 bool is_process_elevated();
@@ -44,4 +44,4 @@ struct JunkScanProgress {
 std::vector<JunkItem> scan_junk_items(JunkScanProgress& progress);
 CleanReport delete_junk_items(const std::vector<JunkItem>& items, bool use_recycle_bin);
 
-} // namespace sb
+} // namespace ub

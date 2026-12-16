@@ -1,8 +1,8 @@
 #pragma once
 
-namespace sb {
+namespace ub {
 
 inline constexpr const char* kAppVersion = "1.2.0";
-inline constexpr const char* kGithubRepo = "leebayouk/SweepBai";
+inline constexpr const char* kGithubRepo = "leebayouk/UninstallBai";
 
-} // namespace sb
+} // namespace ub

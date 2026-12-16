@@ -1,7 +1,7 @@
 param(
     [string]$Version = "",
     [string]$Notes = "",
-    [string]$RepoName = "SweepBai",
+    [string]$RepoName = "UninstallBai",
     [switch]$Private
 )
 
@@ -15,18 +15,18 @@ foreach ($tool in @("git", "cmake", "gh")) {
 }
 
 if (-not $Version) {
-    $Version = Read-Host "Enter release version (example: 1.0.0)"
+    $Version = Read-Host "Enter release version (example: 1.2.0)"
 }
 $Version = $Version.Trim().TrimStart("v", "V")
 if ($Version -notmatch '^\d+\.\d+\.\d+$') {
-    Write-Error "Version must be in X.Y.Z format (example: 1.0.0)."
+    Write-Error "Version must be in X.Y.Z format (example: 1.2.0)."
     exit 1
 }
 
 if (-not $Notes) {
     $Notes = Read-Host "Enter release notes (press Enter for default)"
     if (-not $Notes) {
-        $Notes = "SweepBai v$Version release."
+        $Notes = "UninstallBai v$Version release."
     }
 }
 
@@ -70,32 +70,36 @@ Write-Host "Configuring version $Version for $githubRepo..." -ForegroundColor Cy
 $versionHeader = @"
 #pragma once
 
-namespace sb {
+namespace ub {
 
 inline constexpr const char* kAppVersion = "$Version";
 inline constexpr const char* kGithubRepo = "$githubRepo";
 
-} // namespace sb
+} // namespace ub
 "@
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 [System.IO.File]::WriteAllText((Join-Path $PWD "src\version.hpp"), $versionHeader, $utf8NoBom)
 
-Write-Host "Building SweepBai v$Version (x64 Release)..." -ForegroundColor Cyan
+Write-Host "Building UninstallBai v$Version (x64 Release)..." -ForegroundColor Cyan
 cmake -S . -B build -A x64
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
 cmake --build build --config Release
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
-$exePath = "build\Release\SweepBai.exe"
+Write-Host "Running C++20 unit tests..." -ForegroundColor Cyan
+ctest --test-dir build -C Release --output-on-failure
+if ($LASTEXITCODE -ne 0) { exit 1 }
+
+$exePath = "build\Release\UninstallBai.exe"
 if (-not (Test-Path $exePath)) {
     Write-Error "Build succeeded but $exePath was not found."
     exit 1
 }
 
 $hash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash.ToLower()
-$shaPath = "build\Release\SweepBai.exe.sha256"
-[System.IO.File]::WriteAllText((Join-Path $PWD $shaPath), "$hash  SweepBai.exe`n", $utf8NoBom)
+$shaPath = "build\Release\UninstallBai.exe.sha256"
+[System.IO.File]::WriteAllText((Join-Path $PWD $shaPath), "$hash  UninstallBai.exe`n", $utf8NoBom)
 
 git add .
 $status = git status --porcelain
@@ -118,8 +122,8 @@ if ($LASTEXITCODE -eq 0) {
     if ($LASTEXITCODE -ne 0) { exit 1 }
 } else {
     Write-Host "Publishing GitHub Release $tag..." -ForegroundColor Cyan
-    gh release create $tag $exePath $shaPath --title "SweepBai $tag" --notes $Notes
+    gh release create $tag $exePath $shaPath --title "UninstallBai $tag" --notes $Notes
     if ($LASTEXITCODE -ne 0) { exit 1 }
 }
 
-Write-Host "Done! SweepBai $tag is live on https://github.com/$githubRepo/releases/tag/$tag" -ForegroundColor Green
+Write-Host "Done! UninstallBai $tag is live on https://github.com/$githubRepo/releases/tag/$tag" -ForegroundColor Green

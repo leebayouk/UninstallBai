@@ -1,12 +1,13 @@
 #pragma once
 
+#include "logic.hpp"
 #include <Windows.h>
 #include <cstdint>
 #include <string>
 #include <unordered_set>
 #include <vector>
 
-namespace sb {
+namespace ub {
 
 enum class RegHive {
     HKLM_64,
@@ -184,13 +185,6 @@ struct BrowserExtension {
     bool is_directory = true;
 };
 
-struct WingetUpgradeInfo {
-    std::string name;
-    std::string id;
-    std::string current_version;
-    std::string available_version;
-};
-
 struct SystemSnapshot {
     bool valid = false;
     std::string timestamp;
@@ -200,4 +194,4 @@ struct SystemSnapshot {
     std::vector<LeftoverItem> reg_items;            // full metadata for lookup
 };
 
-} // namespace sb
+} // namespace ub

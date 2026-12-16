@@ -1,10 +1,10 @@
 #include "settings.hpp"
-#include "registry_scanner.hpp"
+#include "logic.hpp"
+#include "win_utils.hpp"
 
 #include <Windows.h>
 #include <shellapi.h>
 #include <algorithm>
-#include <cctype>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -13,16 +13,16 @@
 
 namespace fs = std::filesystem;
 
-namespace sb {
+namespace ub {
 
 namespace {
 
 std::wstring get_ini_path() {
-    return get_app_dir() + L"\\sweepbai.ini";
+    return get_app_dir() + L"\\uninstallbai.ini";
 }
 
 std::wstring get_history_path() {
-    return get_app_dir() + L"\\sweepbai_history.log";
+    return get_app_dir() + L"\\uninstallbai_history.log";
 }
 
 std::string now_timestamp() {
@@ -36,35 +36,12 @@ std::string now_timestamp() {
     return buf;
 }
 
-std::string sanitize_field(std::string s) {
-    for (char& c : s) {
-        if (c == '\t' || c == '\r' || c == '\n') c = ' ';
-    }
-    return s;
-}
-
-std::string sanitize_filename(const std::string& s) {
-    std::string out;
-    out.reserve(40);
-    for (char c : s) {
-        if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') {
-            out.push_back(c);
-        } else if (c == ' ') {
-            out.push_back('_');
-        }
-        if (out.size() >= 36) break;
-    }
-    return out.empty() ? "backup" : out;
-}
-
 } // namespace
 
 std::wstring get_app_dir() {
-    wchar_t buf[MAX_PATH]{};
-    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return L".";
-    fs::path p(std::wstring(buf, n));
-    return p.parent_path().wstring();
+    std::wstring self = get_self_exe_path();
+    if (self.empty()) return L".";
+    return fs::path(self).parent_path().wstring();
 }
 
 AppSettings load_settings() {
@@ -177,10 +154,10 @@ void append_history(const std::string& action, const std::string& target, uint64
         << sanitize_field(backup_path) << "\n";
 }
 
-std::string backup_registry_key_to_file(const std::string& reg_full_path, const std::string& label) {
+std::string backup_registry_key_to_file(const std::string& reg_full_path, const std::string& label, bool is_wow32) {
     if (reg_full_path.empty()) return {};
 
-    std::wstring backup_dir = get_app_dir() + L"\\sweepbai_backups";
+    std::wstring backup_dir = get_app_dir() + L"\\uninstallbai_backups";
     std::error_code ec;
     fs::create_directories(fs::path(backup_dir), ec);
 
@@ -194,6 +171,9 @@ std::string backup_registry_key_to_file(const std::string& reg_full_path, const 
 
     std::wstring out_file = backup_dir + L"\\" + utf8_to_wide(sanitize_filename(label) + "_" + ts + ".reg");
     std::wstring cmd = L"reg.exe export \"" + utf8_to_wide(reg_full_path) + L"\" \"" + out_file + L"\" /y";
+    if (is_wow32) {
+        cmd += L" /reg:32";
+    }
 
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -223,4 +203,4 @@ bool restore_registry_backup(const std::string& reg_file_path) {
     return reinterpret_cast<intptr_t>(res) > 32;
 }
 
-} // namespace sb
+} // namespace ub

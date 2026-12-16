@@ -1,5 +1,6 @@
 #include "updater.hpp"
-#include "registry_scanner.hpp"
+#include "logic.hpp"
+#include "win_utils.hpp"
 
 #include <Windows.h>
 #include <bcrypt.h>
@@ -7,12 +8,11 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <vector>
 
-namespace sb {
+namespace ub {
 
 namespace {
 
@@ -26,61 +26,6 @@ struct ScopedWinHttp {
     ScopedWinHttp(const ScopedWinHttp&) = delete;
     ScopedWinHttp& operator=(const ScopedWinHttp&) = delete;
 };
-
-struct SemVer {
-    int major = 0;
-    int minor = 0;
-    int patch = 0;
-};
-
-SemVer parse_semver(std::string s) {
-    if (!s.empty() && (s[0] == 'v' || s[0] == 'V')) {
-        s.erase(s.begin());
-    }
-    SemVer v{};
-    sscanf_s(s.c_str(), "%d.%d.%d", &v.major, &v.minor, &v.patch);
-    return v;
-}
-
-bool is_newer_version(const std::string& latest, const std::string& current) {
-    SemVer a = parse_semver(latest);
-    SemVer b = parse_semver(current);
-    if (a.major != b.major) return a.major > b.major;
-    if (a.minor != b.minor) return a.minor > b.minor;
-    return a.patch > b.patch;
-}
-
-std::string extract_json_string(const std::string& json, const std::string& key, size_t start_pos = 0, size_t* out_end = nullptr) {
-    std::string pattern = "\"" + key + "\"";
-    size_t pos = json.find(pattern, start_pos);
-    if (pos == std::string::npos) return {};
-    pos = json.find(':', pos + pattern.size());
-    if (pos == std::string::npos) return {};
-    pos = json.find('"', pos + 1);
-    if (pos == std::string::npos) return {};
-    ++pos;
-
-    std::string result;
-    bool escaped = false;
-    for (size_t i = pos; i < json.size(); ++i) {
-        char c = json[i];
-        if (escaped) {
-            if (c == 'n') result.push_back('\n');
-            else if (c == 'r') {}
-            else if (c == 't') result.push_back('\t');
-            else result.push_back(c);
-            escaped = false;
-        } else if (c == '\\') {
-            escaped = true;
-        } else if (c == '"') {
-            if (out_end) *out_end = i + 1;
-            return result;
-        } else {
-            result.push_back(c);
-        }
-    }
-    return {};
-}
 
 bool http_get_to_string(const std::wstring& url, std::string& out_body, std::string& out_error) {
     URL_COMPONENTS uc{};
@@ -97,7 +42,7 @@ bool http_get_to_string(const std::wstring& url, std::string& out_body, std::str
         return false;
     }
 
-    ScopedWinHttp session(WinHttpOpen(L"SweepBai-Updater/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0));
+    ScopedWinHttp session(WinHttpOpen(L"UninstallBai-Updater/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0));
     if (!session.h) {
         out_error = "WinHttpOpen failed.";
         return false;
@@ -127,7 +72,10 @@ bool http_get_to_string(const std::wstring& url, std::string& out_body, std::str
 
     DWORD status = 0;
     DWORD status_sz = sizeof(status);
-    WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &status_sz, nullptr);
+    if (!WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &status_sz, nullptr)) {
+        out_error = "Failed to read HTTP status.";
+        return false;
+    }
     if (status == 404) {
         out_error = "No published releases found yet.";
         return false;
@@ -162,7 +110,7 @@ bool http_download_file(const std::wstring& url, const std::wstring& dest_path, 
         return false;
     }
 
-    ScopedWinHttp session(WinHttpOpen(L"SweepBai-Updater/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0));
+    ScopedWinHttp session(WinHttpOpen(L"UninstallBai-Updater/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0));
     if (!session.h) {
         out_error = "WinHttpOpen failed.";
         return false;
@@ -190,8 +138,8 @@ bool http_download_file(const std::wstring& url, const std::wstring& dest_path, 
 
     DWORD status = 0;
     DWORD status_sz = sizeof(status);
-    WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &status_sz, nullptr);
-    if (status != 200) {
+    if (!WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &status_sz, nullptr) ||
+        status != 200) {
         out_error = "Download HTTP " + std::to_string(status);
         return false;
     }
@@ -200,7 +148,7 @@ bool http_download_file(const std::wstring& url, const std::wstring& dest_path, 
     DWORD len_sz = sizeof(content_len);
     WinHttpQueryHeaders(req.h, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &content_len, &len_sz, nullptr);
 
-    std::ofstream ofs(std::filesystem::path(dest_path), std::ios::binary | std::ios::trunc);
+    std::ofstream ofs{ std::filesystem::path(dest_path), std::ios::binary | std::ios::trunc };
     if (!ofs.is_open()) {
         out_error = "Cannot write update file.";
         return false;
@@ -209,8 +157,13 @@ bool http_download_file(const std::wstring& url, const std::wstring& dest_path, 
     char buf[16384];
     DWORD read = 0;
     uint64_t total_read = 0;
+    bool write_ok = true;
     while (!progress.cancel.load() && WinHttpReadData(req.h, buf, sizeof(buf), &read) && read > 0) {
-        ofs.write(buf, read);
+        ofs.write(buf, static_cast<std::streamsize>(read));
+        if (!ofs.good()) {
+            write_ok = false;
+            break;
+        }
         total_read += read;
         if (content_len > 0) {
             progress.fraction.store(std::min(0.95f, static_cast<float>(total_read) / static_cast<float>(content_len)));
@@ -219,10 +172,18 @@ bool http_download_file(const std::wstring& url, const std::wstring& dest_path, 
         }
     }
 
+    ofs.flush();
+    write_ok = write_ok && ofs.good();
     ofs.close();
+
     if (progress.cancel.load()) {
         DeleteFileW(dest_path.c_str());
         out_error = "Update cancelled.";
+        return false;
+    }
+    if (!write_ok) {
+        DeleteFileW(dest_path.c_str());
+        out_error = "Disk write failed while saving update.";
         return false;
     }
     if (total_read < 65536) {
@@ -234,7 +195,7 @@ bool http_download_file(const std::wstring& url, const std::wstring& dest_path, 
 }
 
 std::string compute_file_sha256(const std::wstring& path) {
-    std::ifstream ifs(std::filesystem::path(path), std::ios::binary);
+    std::ifstream ifs{ std::filesystem::path(path), std::ios::binary };
     if (!ifs.is_open()) return {};
 
     BCRYPT_ALG_HANDLE alg = nullptr;
@@ -244,8 +205,15 @@ std::string compute_file_sha256(const std::wstring& path) {
     }
 
     DWORD obj_len = 0, data_len = 0, hash_len = 0;
-    BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&obj_len), sizeof(obj_len), &data_len, 0);
-    BCryptGetProperty(alg, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&hash_len), sizeof(hash_len), &data_len, 0);
+    bool props_ok =
+        BCRYPT_SUCCESS(BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&obj_len), sizeof(obj_len), &data_len, 0)) &&
+        BCRYPT_SUCCESS(BCryptGetProperty(alg, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&hash_len), sizeof(hash_len), &data_len, 0)) &&
+        obj_len > 0 && hash_len > 0;
+
+    if (!props_ok) {
+        BCryptCloseAlgorithmProvider(alg, 0);
+        return {};
+    }
 
     std::vector<UCHAR> obj(obj_len);
     std::vector<UCHAR> digest(hash_len);
@@ -256,18 +224,22 @@ std::string compute_file_sha256(const std::wstring& path) {
     }
 
     char buf[16384];
+    bool hash_ok = true;
     while (ifs.good()) {
         ifs.read(buf, sizeof(buf));
         std::streamsize n = ifs.gcount();
         if (n > 0) {
-            BCryptHashData(hash, reinterpret_cast<PUCHAR>(buf), static_cast<ULONG>(n), 0);
+            if (!BCRYPT_SUCCESS(BCryptHashData(hash, reinterpret_cast<PUCHAR>(buf), static_cast<ULONG>(n), 0))) {
+                hash_ok = false;
+                break;
+            }
         }
     }
 
     std::string hex_out;
-    if (BCRYPT_SUCCESS(BCryptFinishHash(hash, digest.data(), hash_len, 0))) {
+    if (hash_ok && BCRYPT_SUCCESS(BCryptFinishHash(hash, digest.data(), hash_len, 0))) {
         static constexpr char hex[] = "0123456789abcdef";
-        hex_out.reserve(hash_len * 2);
+        hex_out.reserve(static_cast<size_t>(hash_len) * 2u);
         for (UCHAR b : digest) {
             hex_out.push_back(hex[b >> 4]);
             hex_out.push_back(hex[b & 0x0F]);
@@ -277,12 +249,6 @@ std::string compute_file_sha256(const std::wstring& path) {
     BCryptDestroyHash(hash);
     BCryptCloseAlgorithmProvider(alg, 0);
     return hex_out;
-}
-
-std::wstring get_self_exe_path() {
-    wchar_t buf[MAX_PATH]{};
-    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    return (n > 0 && n < MAX_PATH) ? std::wstring(buf, n) : std::wstring{};
 }
 
 } // namespace
@@ -321,12 +287,10 @@ UpdateInfo check_for_updates(const std::string& current_version, const std::stri
         if (dl.empty()) break;
         pos = next;
 
-        std::string lower = dl;
-        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-
-        if (lower.ends_with("sweepbai.exe")) {
+        std::string lower = to_lower_ascii(dl);
+        if (lower.ends_with("uninstallbai.exe")) {
             info.download_url = dl;
-        } else if (lower.ends_with("sweepbai.exe.sha256")) {
+        } else if (lower.ends_with("uninstallbai.exe.sha256")) {
             info.sha256_url = dl;
         }
     }
@@ -394,13 +358,19 @@ UpdateApplyResult download_and_apply_update(const UpdateInfo& info, UpdateDownlo
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
     std::wstring launch = L"\"" + self_path + L"\"";
-    if (CreateProcessW(nullptr, launch.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
+    if (!CreateProcessW(nullptr, launch.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        // Roll back so the user is never left with a non-launchable binary
+        MoveFileExW(self_path.c_str(), new_path.c_str(), MOVEFILE_REPLACE_EXISTING);
+        MoveFileExW(old_path.c_str(), self_path.c_str(), MOVEFILE_REPLACE_EXISTING);
+        DeleteFileW(new_path.c_str());
+        result.error = "Failed to relaunch updated binary. Rolled back safely.";
+        return result;
     }
 
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
     result.applied = true;
     return result;
 }
 
-} // namespace sb
+} // namespace ub

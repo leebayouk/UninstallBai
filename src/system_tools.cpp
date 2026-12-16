@@ -1,5 +1,6 @@
 #include "system_tools.hpp"
-#include "registry_scanner.hpp"
+#include "logic.hpp"
+#include "win_utils.hpp"
 
 #include <Windows.h>
 #include <ObjIdl.h>
@@ -19,16 +20,9 @@
 
 namespace fs = std::filesystem;
 
-namespace sb {
+namespace ub {
 
 namespace {
-
-std::string to_lower_ascii(std::string s) {
-    for (char& c : s) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    return s;
-}
 
 std::wstring normalize_dir_w(std::wstring p) {
     for (wchar_t& c : p) {
@@ -55,16 +49,7 @@ std::wstring query_process_image_path(DWORD pid) {
 std::wstring extract_first_exe(const std::string& raw_utf8) {
     if (raw_utf8.empty()) return {};
     std::wstring s = utf8_to_wide(raw_utf8);
-    if (s.find(L'%') != std::wstring::npos) {
-        DWORD needed = ExpandEnvironmentStringsW(s.c_str(), nullptr, 0);
-        if (needed > 1) {
-            std::wstring exp(needed, L'\0');
-            if (ExpandEnvironmentStringsW(s.c_str(), exp.data(), needed) > 0) {
-                while (!exp.empty() && exp.back() == L'\0') exp.pop_back();
-                s = std::move(exp);
-            }
-        }
-    }
+    s = expand_env_w(s);
 
     size_t comma = s.rfind(L',');
     if (comma != std::wstring::npos && comma + 1 < s.size()) {
@@ -134,16 +119,6 @@ std::string query_signer_name(const std::wstring& exe_path) {
     if (msg) CryptMsgClose(msg);
     if (store) CertCloseStore(store, 0);
     return signer_name;
-}
-
-std::wstring get_known_folder(REFKNOWNFOLDERID id) {
-    PWSTR raw = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &raw)) && raw) {
-        std::wstring result(raw);
-        CoTaskMemFree(raw);
-        return result;
-    }
-    return {};
 }
 
 bool read_startup_approved_enabled(HKEY root, const wchar_t* approved_subkey, REGSAM sam, const std::wstring& value_name) {
@@ -216,7 +191,7 @@ void enumerate_startup_folder(
     const std::string& label,
     std::vector<StartupItem>& out
 ) {
-    std::wstring dir = get_known_folder(folder_id);
+    std::wstring dir = get_known_folder_w(folder_id);
     if (dir.empty()) return;
     std::error_code ec;
     if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) return;
@@ -302,23 +277,6 @@ bool is_dead_shortcut(IShellLinkW* sl, IPersistFile* pf, const std::wstring& lnk
     return false;
 }
 
-bool delete_path_shell(std::wstring path, bool recycle) {
-    while (path.size() > 3 && (path.back() == L'\\' || path.back() == L'/')) {
-        path.pop_back();
-    }
-    for (wchar_t& c : path) {
-        if (c == L'/') c = L'\\';
-    }
-    path.push_back(L'\0');
-
-    SHFILEOPSTRUCTW op{};
-    op.wFunc = FO_DELETE;
-    op.pFrom = path.c_str();
-    op.fFlags = FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
-    if (recycle) op.fFlags |= FOF_ALLOWUNDO;
-    return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
-}
-
 } // namespace
 
 bool is_process_elevated() {
@@ -337,11 +295,9 @@ bool is_process_elevated() {
 }
 
 bool relaunch_as_admin() {
-    wchar_t self[MAX_PATH]{};
-    DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return false;
-
-    HINSTANCE res = ShellExecuteW(nullptr, L"runas", self, nullptr, nullptr, SW_SHOWNORMAL);
+    std::wstring self = get_self_exe_path();
+    if (self.empty()) return false;
+    HINSTANCE res = ShellExecuteW(nullptr, L"runas", self.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     return reinterpret_cast<intptr_t>(res) > 32;
 }
 
@@ -575,7 +531,7 @@ std::vector<JunkItem> scan_junk_items(JunkScanProgress& progress) {
 
     for (const auto& t : empty_roots) {
         if (progress.cancel.load()) break;
-        std::wstring base = get_known_folder(t.id);
+        std::wstring base = get_known_folder_w(t.id);
         std::error_code ec;
         if (!base.empty() && fs::exists(base, ec)) {
             for (const auto& e : fs::directory_iterator(base, fs::directory_options::skip_permission_denied, ec)) {
@@ -612,7 +568,7 @@ std::vector<JunkItem> scan_junk_items(JunkScanProgress& progress) {
         };
         for (const auto& t : lnk_roots) {
             if (progress.cancel.load()) break;
-            std::wstring base = get_known_folder(t.id);
+            std::wstring base = get_known_folder_w(t.id);
             std::error_code ec;
             if (!base.empty() && fs::exists(base, ec)) {
                 fs::recursive_directory_iterator it(base, fs::directory_options::skip_permission_denied, ec);
@@ -659,4 +615,4 @@ CleanReport delete_junk_items(const std::vector<JunkItem>& items, bool use_recyc
     return rep;
 }
 
-} // namespace sb
+} // namespace ub
