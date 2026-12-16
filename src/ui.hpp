@@ -35,6 +35,7 @@ public:
 
     void set_window_handle(HWND hwnd) { hwnd_ = hwnd; }
     void set_icon_cache(IconCache* icons) { icons_ = icons; }
+    void set_fonts(ImFont* bold, ImFont* title) { font_bold_ = bold; font_title_ = title; }
     void load_initial_settings(const AppSettings& s);
     const AppSettings& settings() const { return settings_; }
     void handle_dropped_file(const std::wstring& path);
@@ -109,6 +110,8 @@ private:
 
     HWND hwnd_ = nullptr;
     IconCache* icons_ = nullptr;
+    ImFont* font_bold_ = nullptr;
+    ImFont* font_title_ = nullptr;
     float dpi_scale_ = 1.0f;
     AppSettings settings_;
     bool is_admin_ = false;

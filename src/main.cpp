@@ -3,7 +3,9 @@
 #include "power_tools.hpp"
 #include "resource.hpp"
 #include "settings.hpp"
+#include "system_tools.hpp"
 #include "ui.hpp"
+#include "version.hpp"
 #include "win_utils.hpp"
 
 #include <Windows.h>
@@ -178,8 +180,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
 
     ub::AppSettings initial_settings = ub::load_settings();
 
+    std::wstring win_title = L"UninstallBai v" + ub::utf8_to_wide(ub::kAppVersion);
+    if (ub::is_process_elevated()) {
+        win_title += L" [ADMIN]";
+    }
+
     HWND hwnd = CreateWindowExW(
-        0, wc.lpszClassName, L"UninstallBai",
+        0, wc.lpszClassName, win_title.c_str(),
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, initial_settings.window_w, initial_settings.window_h,
         nullptr, nullptr, instance, nullptr
@@ -213,8 +220,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
 
     ImFont* font = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 15.5f * dpi_scale);
     if (!font) {
-        io.Fonts->AddFontDefault();
+        font = io.Fonts->AddFontDefault();
     }
+    ImFont* font_bold = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 16.0f * dpi_scale);
+    ImFont* font_title = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 18.5f * dpi_scale);
 
     ub::IconCache icons;
     icons.init(g_d3d.device.Get(), instance);
@@ -222,6 +231,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     ub::AppUI ui;
     ui.set_window_handle(hwnd);
     ui.set_icon_cache(&icons);
+    ui.set_fonts(font_bold, font_title);
     ui.load_initial_settings(initial_settings);
     ui.apply_theme(dpi_scale);
 
@@ -275,7 +285,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         bool animating = ui.render(dt);
 
         ImGui::Render();
-        constexpr float clear_color[4] = { 0.055f, 0.075f, 0.102f, 1.0f };
+        constexpr float clear_color[4] = { 0.071f, 0.090f, 0.122f, 1.0f };
         ID3D11RenderTargetView* rtv = g_d3d.rtv.Get();
         g_d3d.context->OMSetRenderTargets(1, &rtv, nullptr);
         g_d3d.context->ClearRenderTargetView(rtv, clear_color);

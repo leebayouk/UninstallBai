@@ -1,8 +1,8 @@
 #include "ui.hpp"
 #include "logic.hpp"
 #include "registry_scanner.hpp"
-#include "win_utils.hpp"
 #include "version.hpp"
+#include "win_utils.hpp"
 
 #include <imgui.h>
 #include <algorithm>
@@ -18,41 +18,173 @@ namespace ub {
 
 namespace {
 
-// Preview 3 sleek dark slate palette (#0E131A base, #121821 surface, #18202C elevated)
-constexpr ImVec4 kBgBase      = { 0.055f, 0.075f, 0.102f, 1.0f };
-constexpr ImVec4 kBgSurface   = { 0.071f, 0.094f, 0.129f, 1.0f };
-constexpr ImVec4 kBgElevated  = { 0.098f, 0.129f, 0.176f, 1.0f };
-constexpr ImVec4 kDivider     = { 0.145f, 0.184f, 0.243f, 0.85f };
-constexpr ImVec4 kBorder      = { 0.176f, 0.220f, 0.286f, 0.85f };
-constexpr ImVec4 kBorderSoft  = { 0.145f, 0.180f, 0.239f, 0.50f };
-constexpr ImVec4 kTextPrimary = { 0.929f, 0.949f, 0.973f, 1.0f };
-constexpr ImVec4 kTextMuted   = { 0.557f, 0.608f, 0.690f, 1.0f };
-constexpr ImVec4 kTextDim     = { 0.376f, 0.427f, 0.510f, 1.0f };
-constexpr ImVec4 kDanger      = { 0.914f, 0.294f, 0.333f, 1.0f };
-constexpr ImVec4 kSuccess     = { 0.184f, 0.808f, 0.533f, 1.0f };
-constexpr ImVec4 kWarning     = { 0.957f, 0.659f, 0.212f, 1.0f };
-constexpr ImVec4 kPurple      = { 0.612f, 0.447f, 0.973f, 1.0f };
-constexpr ImVec4 kCyan        = { 0.204f, 0.753f, 0.878f, 1.0f };
+constexpr ImVec4 kBgBase       = { 0.071f, 0.090f, 0.122f, 1.0f };
+constexpr ImVec4 kBgDrawer     = { 0.082f, 0.106f, 0.141f, 1.0f };
+constexpr ImVec4 kBgHeader     = { 0.094f, 0.122f, 0.161f, 1.0f };
+constexpr ImVec4 kBgControl    = { 0.098f, 0.129f, 0.173f, 1.0f };
+constexpr ImVec4 kBgControlHov = { 0.133f, 0.173f, 0.231f, 1.0f };
+constexpr ImVec4 kBgRowSel     = { 0.098f, 0.141f, 0.212f, 1.0f };
+constexpr ImVec4 kDivider      = { 0.145f, 0.180f, 0.235f, 1.0f };
+constexpr ImVec4 kBorder       = { 0.173f, 0.216f, 0.282f, 1.0f };
+constexpr ImVec4 kBorderSoft   = { 0.157f, 0.196f, 0.255f, 0.85f };
+constexpr ImVec4 kTextPrimary  = { 0.925f, 0.945f, 0.973f, 1.0f };
+constexpr ImVec4 kTextMuted    = { 0.569f, 0.620f, 0.702f, 1.0f };
+constexpr ImVec4 kTextDim      = { 0.396f, 0.447f, 0.529f, 1.0f };
+constexpr ImVec4 kTextOnAccent = { 0.043f, 0.071f, 0.125f, 1.0f };
+constexpr ImVec4 kDanger       = { 0.898f, 0.325f, 0.353f, 1.0f };
+constexpr ImVec4 kSuccess      = { 0.204f, 0.827f, 0.600f, 1.0f };
+constexpr ImVec4 kWarning      = { 0.918f, 0.612f, 0.220f, 1.0f };
+constexpr ImVec4 kPurple       = { 0.631f, 0.486f, 0.980f, 1.0f };
 
 constexpr ImVec4 kAccentPresets[5] = {
-    { 0.231f, 0.510f, 0.965f, 1.0f }, // 0: Blue
-    { 0.184f, 0.808f, 0.533f, 1.0f }, // 1: Emerald
-    { 0.612f, 0.447f, 0.973f, 1.0f }, // 2: Violet
-    { 0.957f, 0.651f, 0.180f, 1.0f }, // 3: Amber
-    { 0.941f, 0.329f, 0.463f, 1.0f }  // 4: Rose
+    { 0.302f, 0.639f, 1.000f, 1.0f },
+    { 0.204f, 0.827f, 0.600f, 1.0f },
+    { 0.631f, 0.486f, 0.980f, 1.0f },
+    { 0.957f, 0.651f, 0.180f, 1.0f },
+    { 0.941f, 0.329f, 0.463f, 1.0f }
 };
 
 constexpr const char* kAccentNames[5] = { "Blue", "Emerald", "Violet", "Amber", "Rose" };
 
-constexpr ImVec4 kStorageColors[5] = {
-    { 0.231f, 0.510f, 0.965f, 0.90f },
-    { 0.612f, 0.447f, 0.973f, 0.90f },
-    { 0.204f, 0.753f, 0.878f, 0.90f },
-    { 0.957f, 0.690f, 0.227f, 0.90f },
-    { 0.184f, 0.808f, 0.533f, 0.90f }
+enum class VecIcon {
+    Search,
+    Hunter,
+    Download,
+    Gear,
+    Refresh,
+    Help,
+    Grid,
+    Rocket,
+    Puzzle,
+    Camera,
+    Broom,
+    History,
+    Check
 };
 
+void draw_vec_icon(ImDrawList* dl, VecIcon icon, ImVec2 center, float r, ImU32 col) {
+    const float lw = 1.45f;
+    switch (icon) {
+        case VecIcon::Search: {
+            ImVec2 c(center.x - r * 0.14f, center.y - r * 0.14f);
+            float cr = r * 0.56f;
+            dl->AddCircle(c, cr, col, 16, lw);
+            dl->AddLine(ImVec2(c.x + cr * 0.72f, c.y + cr * 0.72f),
+                        ImVec2(center.x + r * 0.82f, center.y + r * 0.82f), col, lw + 0.2f);
+            break;
+        }
+        case VecIcon::Hunter: {
+            dl->AddCircle(center, r * 0.62f, col, 16, lw);
+            dl->AddLine(ImVec2(center.x - r, center.y), ImVec2(center.x - r * 0.32f, center.y), col, lw);
+            dl->AddLine(ImVec2(center.x + r * 0.32f, center.y), ImVec2(center.x + r, center.y), col, lw);
+            dl->AddLine(ImVec2(center.x, center.y - r), ImVec2(center.x, center.y - r * 0.32f), col, lw);
+            dl->AddLine(ImVec2(center.x, center.y + r * 0.32f), ImVec2(center.x, center.y + r), col, lw);
+            break;
+        }
+        case VecIcon::Download: {
+            dl->AddLine(ImVec2(center.x, center.y - r * 0.78f), ImVec2(center.x, center.y + r * 0.35f), col, lw);
+            dl->AddLine(ImVec2(center.x - r * 0.42f, center.y - r * 0.05f), ImVec2(center.x, center.y + r * 0.40f), col, lw);
+            dl->AddLine(ImVec2(center.x + r * 0.42f, center.y - r * 0.05f), ImVec2(center.x, center.y + r * 0.40f), col, lw);
+            dl->AddLine(ImVec2(center.x - r * 0.72f, center.y + r * 0.76f), ImVec2(center.x + r * 0.72f, center.y + r * 0.76f), col, lw);
+            break;
+        }
+        case VecIcon::Gear: {
+            dl->AddCircle(center, r * 0.34f, col, 12, lw);
+            dl->AddCircle(center, r * 0.68f, col, 12, lw * 0.9f);
+            for (int i = 0; i < 6; ++i) {
+                float a = i * 1.0471975f;
+                dl->AddLine(
+                    ImVec2(center.x + std::cos(a) * r * 0.65f, center.y + std::sin(a) * r * 0.65f),
+                    ImVec2(center.x + std::cos(a) * r * 0.95f, center.y + std::sin(a) * r * 0.95f),
+                    col, lw + 0.3f
+                );
+            }
+            break;
+        }
+        case VecIcon::Refresh: {
+            dl->PathClear();
+            dl->PathArcTo(center, r * 0.72f, 0.45f, 5.45f, 18);
+            dl->PathStroke(col, 0, lw);
+            ImVec2 tip(center.x + std::cos(5.45f) * r * 0.72f, center.y + std::sin(5.45f) * r * 0.72f);
+            dl->AddLine(tip, ImVec2(tip.x - r * 0.46f, tip.y - r * 0.08f), col, lw);
+            dl->AddLine(tip, ImVec2(tip.x + r * 0.06f, tip.y - r * 0.46f), col, lw);
+            break;
+        }
+        case VecIcon::Help: {
+            dl->AddCircle(center, r * 0.82f, col, 18, lw);
+            ImVec2 qsz = ImGui::CalcTextSize("?");
+            dl->AddText(ImVec2(std::floor(center.x - qsz.x * 0.5f), std::floor(center.y - qsz.y * 0.5f)), col, "?");
+            break;
+        }
+        case VecIcon::Grid: {
+            float g = r * 0.16f;
+            float s = r * 0.56f;
+            dl->AddRect(ImVec2(center.x - g - s, center.y - g - s), ImVec2(center.x - g, center.y - g), col, 1.5f, 0, lw);
+            dl->AddRect(ImVec2(center.x + g, center.y - g - s), ImVec2(center.x + g + s, center.y - g), col, 1.5f, 0, lw);
+            dl->AddRect(ImVec2(center.x - g - s, center.y + g), ImVec2(center.x - g, center.y + g + s), col, 1.5f, 0, lw);
+            dl->AddRect(ImVec2(center.x + g, center.y + g), ImVec2(center.x + g + s, center.y + g + s), col, 1.5f, 0, lw);
+            break;
+        }
+        case VecIcon::Rocket: {
+            dl->AddLine(ImVec2(center.x - r * 0.55f, center.y + r * 0.55f), ImVec2(center.x + r * 0.58f, center.y - r * 0.58f), col, lw + 0.3f);
+            dl->AddLine(ImVec2(center.x + r * 0.58f, center.y - r * 0.58f), ImVec2(center.x + r * 0.05f, center.y - r * 0.58f), col, lw);
+            dl->AddLine(ImVec2(center.x + r * 0.58f, center.y - r * 0.58f), ImVec2(center.x + r * 0.58f, center.y - r * 0.05f), col, lw);
+            dl->AddCircle(ImVec2(center.x - r * 0.45f, center.y + r * 0.45f), r * 0.22f, col, 8, lw);
+            break;
+        }
+        case VecIcon::Puzzle: {
+            dl->AddRect(ImVec2(center.x - r * 0.65f, center.y - r * 0.55f), ImVec2(center.x + r * 0.55f, center.y + r * 0.65f), col, 2.0f, 0, lw);
+            dl->AddCircleFilled(ImVec2(center.x + r * 0.62f, center.y + r * 0.05f), r * 0.22f, col);
+            dl->AddCircleFilled(ImVec2(center.x - r * 0.05f, center.y - r * 0.62f), r * 0.22f, col);
+            break;
+        }
+        case VecIcon::Camera: {
+            dl->AddRect(ImVec2(center.x - r * 0.80f, center.y - r * 0.50f), ImVec2(center.x + r * 0.80f, center.y + r * 0.62f), col, 2.0f, 0, lw);
+            dl->AddCircle(ImVec2(center.x, center.y + r * 0.06f), r * 0.32f, col, 14, lw);
+            dl->AddLine(ImVec2(center.x - r * 0.32f, center.y - r * 0.66f), ImVec2(center.x + r * 0.32f, center.y - r * 0.66f), col, lw);
+            break;
+        }
+        case VecIcon::Broom: {
+            dl->AddLine(ImVec2(center.x + r * 0.15f, center.y - r * 0.78f), ImVec2(center.x - r * 0.15f, center.y + r * 0.05f), col, lw);
+            dl->AddQuad(
+                ImVec2(center.x - r * 0.42f, center.y + r * 0.05f),
+                ImVec2(center.x + r * 0.32f, center.y + r * 0.05f),
+                ImVec2(center.x + r * 0.62f, center.y + r * 0.78f),
+                ImVec2(center.x - r * 0.68f, center.y + r * 0.78f),
+                col, lw
+            );
+            break;
+        }
+        case VecIcon::History: {
+            dl->PathClear();
+            dl->PathArcTo(center, r * 0.75f, -1.2f, 4.4f, 18);
+            dl->PathStroke(col, 0, lw);
+            dl->AddLine(center, ImVec2(center.x, center.y - r * 0.42f), col, lw);
+            dl->AddLine(center, ImVec2(center.x + r * 0.36f, center.y + r * 0.18f), col, lw);
+            break;
+        }
+        case VecIcon::Check: {
+            dl->AddLine(ImVec2(center.x - r * 0.62f, center.y + r * 0.05f), ImVec2(center.x - r * 0.12f, center.y + r * 0.55f), col, lw + 0.3f);
+            dl->AddLine(ImVec2(center.x - r * 0.12f, center.y + r * 0.55f), ImVec2(center.x + r * 0.72f, center.y - r * 0.52f), col, lw + 0.3f);
+            break;
+        }
+    }
+}
+
 void draw_hairline_divider(float pad_y = 4.0f) {
+    ImGui::Dummy(ImVec2(0.0f, pad_y));
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x;
+    ImGui::GetWindowDrawList()->AddLine(
+        ImVec2(p.x - 14.0f, p.y),
+        ImVec2(p.x + w + 14.0f, p.y),
+        color_to_u32(kDivider),
+        1.0f
+    );
+    ImGui::Dummy(ImVec2(0.0f, pad_y));
+}
+
+void draw_local_divider(float pad_y = 6.0f) {
     ImGui::Dummy(ImVec2(0.0f, pad_y));
     ImVec2 p = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x;
@@ -66,28 +198,24 @@ void draw_hairline_divider(float pad_y = 4.0f) {
 }
 
 void draw_app_emblem(ImDrawList* dl, ImVec2 pos, float size, const ImVec4& accent) {
-    ImVec2 pmax(pos.x + size, pos.y + size);
-    float rad = size * 0.24f;
-    dl->AddRectFilled(pos, pmax, color_to_u32(ImVec4(0.082f, 0.114f, 0.176f, 1.0f)), rad);
-    dl->AddRect(pos, pmax, color_to_u32(ImVec4(accent.x, accent.y, accent.z, 0.85f)), rad, 0, 1.3f);
-
-    float stroke = std::max(1.6f, size * 0.11f);
-    dl->AddLine(ImVec2(pos.x + size * 0.25f, pos.y + size * 0.31f), ImVec2(pos.x + size * 0.73f, pos.y + size * 0.31f), color_to_u32(accent), stroke);
-    dl->AddLine(ImVec2(pos.x + size * 0.25f, pos.y + size * 0.46f), ImVec2(pos.x + size * 0.75f, pos.y + size * 0.56f), color_to_u32(kCyan), stroke);
-    dl->AddLine(ImVec2(pos.x + size * 0.27f, pos.y + size * 0.70f), ImVec2(pos.x + size * 0.75f, pos.y + size * 0.70f), color_to_u32(kSuccess), stroke);
+    ImVec2 c(pos.x + size * 0.48f, pos.y + size * 0.48f);
+    float r = size * 0.38f;
+    dl->AddCircle(c, r, color_to_u32(accent), 20, std::max(2.0f, size * 0.12f));
+    ImVec2 bx(pos.x + size * 0.74f, pos.y + size * 0.74f);
+    dl->AddCircleFilled(bx, size * 0.24f, color_to_u32(kDanger));
 }
 
 ImVec2 calc_badge_size(const char* text) {
     ImVec2 sz = ImGui::CalcTextSize(text);
-    return ImVec2(sz.x + 12.0f, sz.y + 3.0f);
+    return ImVec2(sz.x + 14.0f, sz.y + 4.0f);
 }
 
 void draw_pill_badge_at(ImDrawList* dl, ImVec2 pos, const char* text, const ImVec4& tint) {
     ImVec2 sz = ImGui::CalcTextSize(text);
-    ImVec4 bg(tint.x, tint.y, tint.z, 0.14f);
-    ImVec4 bd(tint.x, tint.y, tint.z, 0.52f);
-    float pad_x = 6.0f;
-    float pad_y = 1.5f;
+    ImVec4 bg(tint.x, tint.y, tint.z, 0.13f);
+    ImVec4 bd(tint.x, tint.y, tint.z, 0.55f);
+    float pad_x = 7.0f;
+    float pad_y = 2.0f;
     ImVec2 pmin(pos.x, pos.y);
     ImVec2 pmax(pos.x + sz.x + pad_x * 2.0f, pos.y + sz.y + pad_y * 2.0f);
     dl->AddRectFilled(pmin, pmax, color_to_u32(bg), 4.0f);
@@ -120,6 +248,56 @@ void draw_clipped_text(ImDrawList* dl, float x, float y, float max_w, ImU32 col,
 
     std::string truncated = text.substr(0, lo) + "...";
     dl->AddText(ImVec2(x, y), col, truncated.c_str());
+}
+
+bool icon_label_button(const char* id, VecIcon icon, const char* label, float h, bool active, const ImVec4& active_bg, const ImVec4& text_col) {
+    ImVec2 text_sz = ImGui::CalcTextSize(label);
+    const float pad_x = 11.0f;
+    const float icon_w = 14.0f;
+    const float gap = 7.0f;
+    const float total_w = pad_x * 2.0f + icon_w + gap + text_sz.x;
+
+    ImVec2 pos = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton(id, ImVec2(total_w, h));
+    bool hovered = ImGui::IsItemHovered();
+    bool held = ImGui::IsItemActive();
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 pmax(pos.x + total_w, pos.y + h);
+    if (active) {
+        ImVec4 bg = hovered ? ImVec4(std::min(1.0f, active_bg.x + 0.06f), std::min(1.0f, active_bg.y + 0.06f), std::min(1.0f, active_bg.z + 0.06f), 1.0f) : active_bg;
+        dl->AddRectFilled(pos, pmax, color_to_u32(bg), 6.0f);
+    } else if (hovered || held) {
+        dl->AddRectFilled(pos, pmax, color_to_u32(ImVec4(1.0f, 1.0f, 1.0f, held ? 0.11f : 0.06f)), 6.0f);
+    }
+
+    ImU32 col = color_to_u32(active ? text_col : (hovered ? kTextPrimary : text_col));
+    ImVec2 ic(pos.x + pad_x + icon_w * 0.5f, pos.y + h * 0.5f);
+    draw_vec_icon(dl, icon, ic, 6.2f, col);
+    dl->AddText(ImVec2(pos.x + pad_x + icon_w + gap, std::floor(pos.y + (h - text_sz.y) * 0.5f)), col, label);
+    return clicked;
+}
+
+bool icon_only_button(const char* id, VecIcon icon, float size, const char* tooltip, bool active_tint, const ImVec4& tint) {
+    ImVec2 pos = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton(id, ImVec2(size, size));
+    bool hovered = ImGui::IsItemHovered();
+    bool held = ImGui::IsItemActive();
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (active_tint || hovered || held) {
+        ImVec4 bg = active_tint
+            ? ImVec4(tint.x, tint.y, tint.z, 0.18f)
+            : ImVec4(1.0f, 1.0f, 1.0f, held ? 0.12f : 0.07f);
+        dl->AddRectFilled(pos, ImVec2(pos.x + size, pos.y + size), color_to_u32(bg), 6.0f);
+    }
+    ImU32 col = color_to_u32(active_tint ? tint : (hovered ? kTextPrimary : kTextMuted));
+    draw_vec_icon(dl, icon, ImVec2(pos.x + size * 0.5f, pos.y + size * 0.5f), 6.5f, col);
+
+    if (hovered && tooltip && tooltip[0] != '\0') {
+        ImGui::SetTooltip("%s", tooltip);
+    }
+    return clicked;
 }
 
 } // namespace
@@ -187,9 +365,9 @@ void AppUI::apply_theme(float dpi_scale) {
     s.ScrollbarRounding   = 5.0f;
     s.GrabRounding        = 5.0f;
     s.WindowPadding       = ImVec2(14.0f, 10.0f);
-    s.FramePadding        = compact ? ImVec2(9.0f, 4.5f) : ImVec2(10.0f, 6.0f);
+    s.FramePadding        = compact ? ImVec2(10.0f, 5.0f) : ImVec2(11.0f, 6.5f);
     s.ItemSpacing         = compact ? ImVec2(7.0f, 5.0f) : ImVec2(9.0f, 7.0f);
-    s.CellPadding         = compact ? ImVec2(8.0f, 3.0f) : ImVec2(10.0f, 5.0f);
+    s.CellPadding         = compact ? ImVec2(10.0f, 4.0f) : ImVec2(12.0f, 6.0f);
     s.ScrollbarSize       = 8.0f;
     s.WindowBorderSize    = 0.0f;
     s.ChildBorderSize     = 1.0f;
@@ -200,23 +378,23 @@ void AppUI::apply_theme(float dpi_scale) {
     ImVec4* c = s.Colors;
     c[ImGuiCol_WindowBg]             = kBgBase;
     c[ImGuiCol_ChildBg]              = kBgBase;
-    c[ImGuiCol_PopupBg]              = kBgElevated;
+    c[ImGuiCol_PopupBg]              = kBgControl;
     c[ImGuiCol_Border]               = kBorder;
     c[ImGuiCol_Text]                 = kTextPrimary;
     c[ImGuiCol_TextDisabled]         = kTextMuted;
-    c[ImGuiCol_FrameBg]              = kBgSurface;
-    c[ImGuiCol_FrameBgHovered]       = kBgElevated;
-    c[ImGuiCol_FrameBgActive]        = ImVec4(0.133f, 0.173f, 0.235f, 1.0f);
-    c[ImGuiCol_Button]               = kBgElevated;
-    c[ImGuiCol_ButtonHovered]        = ImVec4(0.137f, 0.176f, 0.239f, 1.0f);
+    c[ImGuiCol_FrameBg]              = kBgControl;
+    c[ImGuiCol_FrameBgHovered]       = kBgControlHov;
+    c[ImGuiCol_FrameBgActive]        = ImVec4(0.145f, 0.188f, 0.251f, 1.0f);
+    c[ImGuiCol_Button]               = kBgControl;
+    c[ImGuiCol_ButtonHovered]        = kBgControlHov;
     c[ImGuiCol_ButtonActive]         = acc;
-    c[ImGuiCol_Header]               = ImVec4(acc.x, acc.y, acc.z, 0.15f);
-    c[ImGuiCol_HeaderHovered]        = ImVec4(acc.x, acc.y, acc.z, 0.20f);
-    c[ImGuiCol_HeaderActive]         = ImVec4(acc.x, acc.y, acc.z, 0.28f);
-    c[ImGuiCol_TableHeaderBg]        = kBgBase;
+    c[ImGuiCol_Header]               = kBgRowSel;
+    c[ImGuiCol_HeaderHovered]        = ImVec4(acc.x, acc.y, acc.z, 0.14f);
+    c[ImGuiCol_HeaderActive]         = ImVec4(acc.x, acc.y, acc.z, 0.22f);
+    c[ImGuiCol_TableHeaderBg]        = kBgHeader;
     c[ImGuiCol_TableRowBg]           = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_TableRowBgAlt]        = ImVec4(1.0f, 1.0f, 1.0f, 0.012f);
-    c[ImGuiCol_TableBorderLight]     = ImVec4(0.145f, 0.184f, 0.243f, 0.50f);
+    c[ImGuiCol_TableRowBgAlt]        = ImVec4(1.0f, 1.0f, 1.0f, 0.010f);
+    c[ImGuiCol_TableBorderLight]     = ImVec4(0.145f, 0.180f, 0.235f, 0.60f);
     c[ImGuiCol_TableBorderStrong]    = kDivider;
     c[ImGuiCol_CheckMark]            = acc;
     c[ImGuiCol_Separator]            = kDivider;
@@ -902,9 +1080,9 @@ bool AppUI::render(float dt) {
     ImGui::Begin("##UninstallBaiRoot", nullptr, root_flags);
 
     draw_top_bar();
-    draw_hairline_divider(3.0f);
+    draw_hairline_divider(4.0f);
     draw_workspace_bar();
-    draw_hairline_divider(3.0f);
+    draw_hairline_divider(4.0f);
 
     if (hunter_active_) draw_hunter_banner();
 
@@ -912,11 +1090,11 @@ bool AppUI::render(float dt) {
     if (update_banner_spring_.step(show_banner ? 1.0f : 0.0f, 280.0f, 28.0f, dt)) animating = true;
     if (update_banner_spring_.value > 0.02f) draw_update_banner(dt);
 
-    const float status_bar_h = 26.0f;
+    const float status_bar_h = 28.0f;
 
     if (workspace_ == WorkspaceTab::Apps) {
         if (draw_filter_bar(dt)) animating = true;
-        draw_hairline_divider(2.0f);
+        draw_hairline_divider(3.0f);
 
         float target_drawer = selected_id_.empty() ? 0.0f : 1.0f;
         if (drawer_spring_.step(target_drawer, 300.0f, 30.0f, dt)) animating = true;
@@ -926,7 +1104,7 @@ bool AppUI::render(float dt) {
 
         float batch_bar_h = 40.0f * std::clamp(batch_bar_spring_.value, 0.0f, 1.0f);
         float bottom_reserve = status_bar_h + (batch_bar_h > 4.0f ? (batch_bar_h + 6.0f) : 0.0f);
-        float max_drawer_w = std::min(380.0f, ImGui::GetContentRegionAvail().x * 0.37f);
+        float max_drawer_w = std::min(395.0f, ImGui::GetContentRegionAvail().x * 0.37f);
         float current_drawer_w = max_drawer_w * std::clamp(drawer_spring_.value, 0.0f, 1.0f);
 
         draw_app_table(dt, current_drawer_w, bottom_reserve);
@@ -972,37 +1150,44 @@ bool AppUI::render(float dt) {
 
 void AppUI::draw_top_bar() {
     const ImVec4 acc = accent_color();
-    float frame_h = ImGui::GetFrameHeight();
-    float emblem_sz = std::max(22.0f, frame_h - 1.0f);
+    const float bar_h = 30.0f;
+    const float emblem_sz = 26.0f;
     ImVec2 emb_pos = ImGui::GetCursorScreenPos();
-    emb_pos.y += (frame_h - emblem_sz) * 0.5f;
+    emb_pos.y += (bar_h - emblem_sz) * 0.5f;
     ImTextureID brand_tex = icons_ ? icons_->brand_icon() : static_cast<ImTextureID>(0);
     if (brand_tex != static_cast<ImTextureID>(0)) {
         ImGui::GetWindowDrawList()->AddImage(brand_tex, emb_pos, ImVec2(emb_pos.x + emblem_sz, emb_pos.y + emblem_sz));
     } else {
         draw_app_emblem(ImGui::GetWindowDrawList(), emb_pos, emblem_sz, acc);
     }
-    ImGui::Dummy(ImVec2(emblem_sz, frame_h));
+    ImGui::Dummy(ImVec2(emblem_sz, bar_h));
 
-    ImGui::SameLine(0.0f, 8.0f);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(kTextPrimary, "UninstallBai");
-    ImGui::SameLine(0.0f, 5.0f);
-    ImGui::TextColored(kTextMuted, "v%s", kAppVersion);
+    ImGui::SameLine(0.0f, 10.0f);
+    if (font_title_) ImGui::PushFont(font_title_);
+    char title_buf[64];
+    std::snprintf(title_buf, sizeof(title_buf), "UninstallBai v%s", kAppVersion);
+    ImVec2 title_sz = ImGui::CalcTextSize(title_buf);
+    ImVec2 title_pos = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddText(
+        ImVec2(title_pos.x, std::floor(title_pos.y + (bar_h - title_sz.y) * 0.5f)),
+        color_to_u32(kTextPrimary), title_buf
+    );
+    ImGui::Dummy(ImVec2(title_sz.x, bar_h));
+    if (font_title_) ImGui::PopFont();
 
-    ImGui::SameLine(0.0f, 8.0f);
+    ImGui::SameLine(0.0f, 10.0f);
     if (is_admin_) {
         ImVec2 adm_sz = calc_badge_size("ADMIN");
         ImVec2 adm_pos = ImGui::GetCursorScreenPos();
-        adm_pos.y += (frame_h - adm_sz.y) * 0.5f;
+        adm_pos.y += std::floor((bar_h - adm_sz.y) * 0.5f);
         draw_pill_badge_at(ImGui::GetWindowDrawList(), adm_pos, "ADMIN", kSuccess);
-        ImGui::Dummy(ImVec2(adm_sz.x, frame_h));
+        ImGui::Dummy(ImVec2(adm_sz.x, bar_h));
     } else {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kWarning.x, kWarning.y, kWarning.z, 0.14f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(kWarning.x, kWarning.y, kWarning.z, 0.26f));
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(kWarning.x, kWarning.y, kWarning.z, 0.55f));
         ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
-        if (ImGui::Button("Elevate", ImVec2(62.0f, 0.0f))) {
+        if (ImGui::Button("Elevate", ImVec2(64.0f, bar_h - 4.0f))) {
             if (relaunch_as_admin()) {
                 should_quit_ = true;
                 PostQuitMessage(0);
@@ -1013,82 +1198,74 @@ void AppUI::draw_top_bar() {
         ImGui::PopStyleColor(4);
     }
 
+    const float search_w = 235.0f;
+    const bool has_search = (search_buf_[0] != '\0');
+    const float clear_w = has_search ? 22.0f : 0.0f;
+    const float hunter_w = 82.0f;
+    const float updates_w = 90.0f;
+    const float icons_w = 28.0f * 3.0f + 8.0f;
+    const float right_w = search_w + (has_search ? (clear_w + 4.0f) : 0.0f) + 12.0f + hunter_w + 4.0f + updates_w + 10.0f + icons_w;
+
     float left_end = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
-    float search_w = 210.0f;
-    bool has_search = (search_buf_[0] != '\0');
-    float clear_w = has_search ? 22.0f : 0.0f;
-    float right_w = search_w + (has_search ? (clear_w + 4.0f) : 0.0f) + 10.0f
-                  + 58.0f + 4.0f + 60.0f + 4.0f + 64.0f + 4.0f + 56.0f + 4.0f + 62.0f + 4.0f + 58.0f + 4.0f + 48.0f;
     float target_x = ImGui::GetWindowWidth() - right_w - 14.0f;
-    if (target_x > left_end + 12.0f) ImGui::SameLine(target_x);
-    else ImGui::SameLine();
+    if (target_x > left_end + 14.0f) ImGui::SameLine(target_x);
+    else ImGui::SameLine(0.0f, 12.0f);
 
     if (focus_search_) {
         ImGui::SetKeyboardFocusHere();
         focus_search_ = false;
     }
+
+    ImVec2 s_pos = ImGui::GetCursorScreenPos();
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(28.0f, 6.0f));
     ImGui::SetNextItemWidth(search_w);
     if (ImGui::InputTextWithHint("##Search", "Search apps... (Ctrl+F)", search_buf_, sizeof(search_buf_))) {
         rebuild_filtered_indices();
     }
+    ImGui::PopStyleVar();
+    ImVec2 s_max = ImGui::GetItemRectMax();
+    draw_vec_icon(
+        ImGui::GetWindowDrawList(),
+        VecIcon::Search,
+        ImVec2(s_pos.x + 14.0f, (s_pos.y + s_max.y) * 0.5f),
+        5.5f,
+        color_to_u32(kTextMuted)
+    );
 
     if (has_search) {
         ImGui::SameLine(0.0f, 4.0f);
-        if (ImGui::Button("x##ClearSearch", ImVec2(clear_w, 0.0f))) {
+        if (ImGui::Button("x##ClearSearch", ImVec2(clear_w, s_max.y - s_pos.y))) {
             search_buf_[0] = '\0';
             rebuild_filtered_indices();
         }
     }
 
-    // Minimalist ghost utility actions on the right (Preview 3 style)
-    auto ghost_btn = [&](const char* lbl, float w, bool active_tint, const ImVec4& tint) -> bool {
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, active_tint ? 1.0f : 0.0f);
-        ImGui::PushStyleColor(ImGuiCol_Button, active_tint ? ImVec4(tint.x, tint.y, tint.z, 0.20f) : ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.07f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1.0f, 1.0f, 1.0f, 0.12f));
-        ImGui::PushStyleColor(ImGuiCol_Text, active_tint ? tint : kTextMuted);
-        bool clicked = ImGui::Button(lbl, ImVec2(w, 0.0f));
-        ImGui::PopStyleColor(4);
-        ImGui::PopStyleVar();
-        return clicked;
-    };
-
-    ImGui::SameLine(0.0f, 10.0f);
-    if (ghost_btn("Hunter", 58.0f, hunter_active_, kWarning)) {
+    ImGui::SameLine(0.0f, 12.0f);
+    if (icon_label_button("##TopHunter", VecIcon::Hunter, "Hunter", bar_h, hunter_active_, kWarning, hunter_active_ ? kTextOnAccent : kTextPrimary)) {
         hunter_active_ = !hunter_active_;
         hunter_prev_lbtn_ = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
         if (hunter_active_) push_toast("Hunter Mode: click any app window.", kWarning);
     }
 
     ImGui::SameLine(0.0f, 4.0f);
-    if (is_checking_winget_) {
-        ImGui::BeginDisabled();
-        ghost_btn("WinGet", 60.0f, true, acc);
-        ImGui::EndDisabled();
-    } else if (ghost_btn("WinGet", 60.0f, winget_updates_found_ > 0, kSuccess)) {
-        start_winget_check();
+    bool upd_highlight = update_info_.available || winget_updates_found_ > 0;
+    if (icon_label_button("##TopUpdates", VecIcon::Download, "Updates", bar_h, upd_highlight, acc, upd_highlight ? kTextOnAccent : kTextPrimary)) {
+        ImGui::OpenPopup("##UpdatesToolsMenu");
     }
-
-    ImGui::SameLine(0.0f, 4.0f);
-    if (is_checking_updates_) {
-        ImGui::BeginDisabled();
-        ghost_btn("...", 64.0f, false, acc);
-        ImGui::EndDisabled();
-    } else if (ghost_btn("Updates", 64.0f, update_info_.available, acc)) {
-        check_updates_async(true);
-    }
-
-    ImGui::SameLine(0.0f, 4.0f);
-    if (ghost_btn("Export", 56.0f, false, acc)) {
-        ImGui::OpenPopup("##ExportMenu");
-    }
-    if (ImGui::BeginPopup("##ExportMenu")) {
-        if (ImGui::MenuItem("Export CSV to Desktop")) {
+    if (ImGui::BeginPopup("##UpdatesToolsMenu")) {
+        if (ImGui::MenuItem("Check UninstallBai Update", nullptr, false, !is_checking_updates_)) {
+            check_updates_async(true);
+        }
+        if (ImGui::MenuItem("Check App Updates (WinGet)", nullptr, false, !is_checking_winget_)) {
+            start_winget_check();
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Export Apps CSV to Desktop")) {
             std::string saved;
             if (export_apps_csv(apps_, saved)) push_toast("Saved Desktop\\UninstallBai_Apps.csv", kSuccess);
             else push_toast("CSV export failed.", kDanger);
         }
-        if (ImGui::MenuItem("Export JSON to Desktop")) {
+        if (ImGui::MenuItem("Export Apps JSON to Desktop")) {
             std::string saved;
             if (export_apps_json_desktop(apps_, saved)) push_toast("Saved Desktop\\UninstallBai_Apps.json", kSuccess);
             else push_toast("JSON export failed.", kDanger);
@@ -1096,15 +1273,13 @@ void AppUI::draw_top_bar() {
         ImGui::EndPopup();
     }
 
-    ImGui::SameLine(0.0f, 4.0f);
-    if (ghost_btn("Settings", 62.0f, false, acc)) settings_modal_open_ = true;
+    ImGui::SameLine(0.0f, 10.0f);
+    if (icon_only_button("##TopSettings", VecIcon::Gear, bar_h, "Settings", false, acc)) {
+        settings_modal_open_ = true;
+    }
 
     ImGui::SameLine(0.0f, 4.0f);
-    if (is_refreshing_) {
-        ImGui::BeginDisabled();
-        ghost_btn("Scan..", 58.0f, true, acc);
-        ImGui::EndDisabled();
-    } else if (ghost_btn("Refresh", 58.0f, false, acc)) {
+    if (icon_only_button("##TopRefresh", VecIcon::Refresh, bar_h, "Refresh (F5)", is_refreshing_, acc)) {
         if (workspace_ == WorkspaceTab::Startup) refresh_startup_async();
         else if (workspace_ == WorkspaceTab::Extensions) refresh_extensions_async();
         else if (workspace_ == WorkspaceTab::History) refresh_history();
@@ -1112,7 +1287,9 @@ void AppUI::draw_top_bar() {
     }
 
     ImGui::SameLine(0.0f, 4.0f);
-    if (ghost_btn("About", 48.0f, false, acc)) about_modal_open_ = true;
+    if (icon_only_button("##TopAbout", VecIcon::Help, bar_h, "About UninstallBai", false, acc)) {
+        about_modal_open_ = true;
+    }
 
     if (is_refreshing_ || is_checking_winget_ || is_capturing_snap_) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1123,7 +1300,7 @@ void AppUI::draw_top_bar() {
         float x0 = pos.x + (w + seg_w) * t - seg_w;
         float x1 = std::min(pos.x + w, x0 + seg_w);
         x0 = std::max(pos.x, x0);
-        if (x1 > x0) dl->AddRectFilled(ImVec2(x0, pos.y + 2.0f), ImVec2(x1, pos.y + 4.0f), color_to_u32(acc), 2.0f);
+        if (x1 > x0) dl->AddRectFilled(ImVec2(x0, pos.y + 1.0f), ImVec2(x1, pos.y + 3.0f), color_to_u32(acc), 2.0f);
     }
 }
 
@@ -1136,38 +1313,24 @@ void AppUI::draw_workspace_bar() {
     if (ext_loaded_) std::snprintf(ext_lbl, sizeof(ext_lbl), "Extensions (%zu)", extensions_.size());
     else std::snprintf(ext_lbl, sizeof(ext_lbl), "Extensions");
 
-    struct WTab { const char* label; WorkspaceTab tab; };
+    struct WTab { const char* id; VecIcon icon; const char* label; WorkspaceTab tab; };
     const WTab tabs[] = {
-        { apps_lbl,    WorkspaceTab::Apps },
-        { start_lbl,   WorkspaceTab::Startup },
-        { ext_lbl,     WorkspaceTab::Extensions },
-        { "Snapshots", WorkspaceTab::Snapshots },
-        { "Junk",      WorkspaceTab::JunkSweep },
-        { "History",   WorkspaceTab::History }
+        { "##TabApps",  VecIcon::Grid,    apps_lbl,    WorkspaceTab::Apps },
+        { "##TabStart", VecIcon::Rocket,  start_lbl,   WorkspaceTab::Startup },
+        { "##TabExt",   VecIcon::Puzzle,  ext_lbl,     WorkspaceTab::Extensions },
+        { "##TabSnap",  VecIcon::Camera,  "Snapshots", WorkspaceTab::Snapshots },
+        { "##TabJunk",  VecIcon::Broom,   "Junk",      WorkspaceTab::JunkSweep },
+        { "##TabHist",  VecIcon::History, "History",   WorkspaceTab::History }
     };
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
     for (int i = 0; i < 6; ++i) {
         if (i > 0) ImGui::SameLine(0.0f, 6.0f);
         bool active = (workspace_ == tabs[i].tab);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-        if (active) {
-            ImGui::PushStyleColor(ImGuiCol_Button, acc);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accent_hover_color());
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.98f, 0.99f, 1.0f, 1.0f));
-        } else {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.06f));
-            ImGui::PushStyleColor(ImGuiCol_Text, kTextMuted);
-        }
-        if (ImGui::Button(tabs[i].label, ImVec2(0.0f, 26.0f))) {
+        if (icon_label_button(tabs[i].id, tabs[i].icon, tabs[i].label, 28.0f, active, acc, active ? kTextOnAccent : kTextMuted)) {
             workspace_ = tabs[i].tab;
             if (workspace_ == WorkspaceTab::History) refresh_history();
         }
-        ImGui::PopStyleColor(3);
-        ImGui::PopStyleVar();
     }
-    ImGui::PopStyleVar();
 }
 
 void AppUI::draw_hunter_banner() {
@@ -1206,8 +1369,9 @@ void AppUI::draw_update_banner(float dt) {
         if (right_x > 280.0f) ImGui::SameLine(right_x);
         ImGui::PushStyleColor(ImGuiCol_Button, acc);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accent_hover_color());
+        ImGui::PushStyleColor(ImGuiCol_Text, kTextOnAccent);
         if (ImGui::Button("Update Now", ImVec2(98.0f, 0.0f))) start_update_download();
-        ImGui::PopStyleColor(2);
+        ImGui::PopStyleColor(3);
         ImGui::SameLine();
         if (ImGui::Button("Later", ImVec2(60.0f, 0.0f))) update_banner_dismissed_ = true;
     }
@@ -1232,27 +1396,27 @@ bool AppUI::draw_filter_bar(float dt) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float active_x = 0.0f, active_w = 0.0f;
     float base_y = ImGui::GetCursorScreenPos().y;
-    float pill_h = 25.0f;
+    float pill_h = 26.0f;
 
     if (tab_pill_initialized_) {
         dl->AddRectFilled(
             ImVec2(tab_pill_x_.value, base_y),
             ImVec2(tab_pill_x_.value + tab_pill_w_.value, base_y + pill_h),
-            color_to_u32(ImVec4(acc.x, acc.y, acc.z, 0.20f)), 5.0f
+            color_to_u32(ImVec4(acc.x, acc.y, acc.z, 0.18f)), 6.0f
         );
         dl->AddRect(
             ImVec2(tab_pill_x_.value, base_y),
             ImVec2(tab_pill_x_.value + tab_pill_w_.value, base_y + pill_h),
-            color_to_u32(ImVec4(acc.x, acc.y, acc.z, 0.80f)), 5.0f
+            color_to_u32(ImVec4(acc.x, acc.y, acc.z, 0.85f)), 6.0f
         );
     }
 
     for (int i = 0; i < 7; ++i) {
-        if (i > 0) ImGui::SameLine(0.0f, 5.0f);
+        if (i > 0) ImGui::SameLine(0.0f, 6.0f);
         bool active = (filter_ == pills[i].val);
 
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, active ? 0.0f : 1.0f);
-        ImGui::PushStyleColor(ImGuiCol_Button, active ? ImVec4(0, 0, 0, 0) : kBgSurface);
+        ImGui::PushStyleColor(ImGuiCol_Button, active ? ImVec4(0, 0, 0, 0) : kBgControl);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.06f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1.0f, 1.0f, 1.0f, 0.10f));
         ImGui::PushStyleColor(ImGuiCol_Border, kBorderSoft);
@@ -1272,17 +1436,24 @@ bool AppUI::draw_filter_bar(float dt) {
         ImGui::PopStyleVar();
     }
 
-    // Inline Drive selector separated by a subtle vertical divider (Preview 3 style)
+    // Vertical hairline + bordered drive pill container: [ All . C: . D: ]
     if (!available_drives_.empty()) {
         ImGui::SameLine(0.0f, 10.0f);
         ImVec2 sep_pos = ImGui::GetCursorScreenPos();
         dl->AddLine(ImVec2(sep_pos.x, sep_pos.y + 4.0f), ImVec2(sep_pos.x, sep_pos.y + pill_h - 4.0f), color_to_u32(kDivider), 1.0f);
         ImGui::Dummy(ImVec2(1.0f, pill_h));
 
+        ImGui::SameLine(0.0f, 10.0f);
+        ImVec2 grp_start = ImGui::GetCursorScreenPos();
+        float est_w = 34.0f + static_cast<float>(available_drives_.size()) * 32.0f;
+        dl->AddRectFilled(grp_start, ImVec2(grp_start.x + est_w, grp_start.y + pill_h), color_to_u32(kBgControl), 6.0f);
+        dl->AddRect(grp_start, ImVec2(grp_start.x + est_w, grp_start.y + pill_h), color_to_u32(kBorderSoft), 6.0f);
+
         auto drv_link = [&](const char* lbl, char val) {
             bool act = (drive_filter_ == val);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-            ImGui::PushStyleColor(ImGuiCol_Button, act ? ImVec4(acc.x, acc.y, acc.z, 0.18f) : ImVec4(0, 0, 0, 0));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 4.0f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.06f));
             ImGui::PushStyleColor(ImGuiCol_Text, act ? kTextPrimary : kTextMuted);
             if (ImGui::Button(lbl, ImVec2(0.0f, pill_h))) {
@@ -1290,64 +1461,19 @@ bool AppUI::draw_filter_bar(float dt) {
                 rebuild_filtered_indices();
             }
             ImGui::PopStyleColor(3);
-            ImGui::PopStyleVar();
+            ImGui::PopStyleVar(2);
         };
 
-        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::SetCursorScreenPos(ImVec2(grp_start.x + 4.0f, grp_start.y));
         drv_link("All##DrvAll", 0);
         for (char d : available_drives_) {
-            ImGui::SameLine(0.0f, 2.0f);
+            ImGui::SameLine(0.0f, 0.0f);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(kTextDim, ".");
+            ImGui::SameLine(0.0f, 0.0f);
             char lbl[16];
             std::snprintf(lbl, sizeof(lbl), "%c:##Drv%c", d, d);
             drv_link(lbl, d);
-        }
-    }
-
-    // Slim Top-5 storage bar neatly docked on the right of the filter row
-    if (shown_size_kb_ > 0 && !filtered_indices_.empty()) {
-        float used_x = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
-        float rem_w = ImGui::GetWindowWidth() - used_x - 24.0f;
-        if (rem_w > 180.0f) {
-            std::vector<int> top_idx = filtered_indices_;
-            size_t k = std::min<size_t>(5, top_idx.size());
-            std::partial_sort(top_idx.begin(), top_idx.begin() + static_cast<std::ptrdiff_t>(k), top_idx.end(),
-                [&](int a, int b) { return apps_[a].estimated_size_kb > apps_[b].estimated_size_kb; });
-
-            float bar_w = std::min(200.0f, rem_w - 58.0f);
-            float bar_x = ImGui::GetWindowWidth() - bar_w - 14.0f;
-            ImGui::SameLine(bar_x - 48.0f);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(kTextDim, "Top 5");
-
-            ImVec2 bar_pos(ImGui::GetWindowPos().x + bar_x, base_y + (pill_h - 6.0f) * 0.5f);
-            float bar_h = 6.0f;
-            dl->AddRectFilled(bar_pos, ImVec2(bar_pos.x + bar_w, bar_pos.y + bar_h), color_to_u32(kBgElevated), 3.0f);
-
-            float cx = bar_pos.x;
-            for (size_t i = 0; i < k; ++i) {
-                const auto& a = apps_[top_idx[i]];
-                if (a.estimated_size_kb == 0) continue;
-                float frac = static_cast<float>(a.estimated_size_kb) / static_cast<float>(shown_size_kb_);
-                float seg = std::max(3.0f, bar_w * frac);
-                if (cx + seg > bar_pos.x + bar_w) seg = (bar_pos.x + bar_w) - cx;
-                if (seg <= 0.5f) break;
-                dl->AddRectFilled(ImVec2(cx, bar_pos.y), ImVec2(cx + seg - 1.0f, bar_pos.y + bar_h), color_to_u32(kStorageColors[i % 5]), 2.0f);
-                cx += seg;
-            }
-
-            ImVec2 mouse = ImGui::GetMousePos();
-            if (mouse.x >= bar_pos.x && mouse.x <= bar_pos.x + bar_w &&
-                mouse.y >= bar_pos.y - 6.0f && mouse.y <= bar_pos.y + bar_h + 6.0f) {
-                ImGui::BeginTooltip();
-                ImGui::TextColored(kTextPrimary, "Largest Apps in View");
-                ImGui::Separator();
-                for (size_t i = 0; i < k; ++i) {
-                    const auto& a = apps_[top_idx[i]];
-                    if (a.estimated_size_kb == 0) continue;
-                    ImGui::TextColored(kStorageColors[i % 5], "%s: %s", a.name.c_str(), format_size_kb(a.estimated_size_kb).c_str());
-                }
-                ImGui::EndTooltip();
-            }
         }
     }
 
@@ -1371,7 +1497,6 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
     if (table_w < 220.0f) table_w = 220.0f;
     float table_h = std::max(120.0f, ImGui::GetContentRegionAvail().y - bottom_reserve);
 
-    // Borderless full-bleed table pane (Preview 3)
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::BeginChild("##AppListPane", ImVec2(table_w, table_h), ImGuiChildFlags_None);
     ImGui::PopStyleVar();
@@ -1386,15 +1511,17 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(10.0f, settings_.compact_density ? 5.0f : 7.0f));
     if (ImGui::BeginTable("##AppsTable", 5, flags)) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Program",   ImGuiTableColumnFlags_WidthStretch, 0.44f);
-        ImGui::TableSetupColumn("Publisher", ImGuiTableColumnFlags_WidthStretch, 0.28f);
+        ImGui::TableSetupColumn("Program",   ImGuiTableColumnFlags_WidthStretch, 0.42f);
+        ImGui::TableSetupColumn("Publisher", ImGuiTableColumnFlags_WidthStretch, 0.30f);
         ImGui::TableSetupColumn("Size",      ImGuiTableColumnFlags_WidthFixed,   92.0f);
-        ImGui::TableSetupColumn("Installed", ImGuiTableColumnFlags_WidthFixed,   94.0f);
-        ImGui::TableSetupColumn("##Status",  ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_NoResize, 84.0f);
+        ImGui::TableSetupColumn("Installed", ImGuiTableColumnFlags_WidthFixed,   98.0f);
+        ImGui::TableSetupColumn("##Status",  ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_NoResize, 90.0f);
 
-        ImGui::PushStyleColor(ImGuiCol_Text, kTextMuted);
+        if (font_bold_) ImGui::PushFont(font_bold_);
+        ImGui::PushStyleColor(ImGuiCol_Text, kTextPrimary);
         ImGui::TableHeadersRow();
         ImGui::PopStyleColor();
+        if (font_bold_) ImGui::PopFont();
 
         if (ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs()) {
             if (specs->SpecsDirty && specs->SpecsCount > 0) {
@@ -1411,8 +1538,8 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
 
         const float font_h = ImGui::GetTextLineHeight();
         const float row_h = settings_.compact_density
-            ? std::max(30.0f, font_h + 12.0f)
-            : std::max(36.0f, font_h + 18.0f);
+            ? std::max(32.0f, font_h + 14.0f)
+            : std::max(38.0f, font_h + 20.0f);
 
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(filtered_indices_.size()));
@@ -1425,7 +1552,7 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                 ImGui::TableNextRow(ImGuiTableRowFlags_None, row_h);
                 ImGui::PushID(row);
 
-                // Column 0: Icon + Program Name
+                // Column 0: App Icon + Program Name
                 ImGui::TableNextColumn();
                 ImVec2 cell_pos = ImGui::GetCursorScreenPos();
                 float col_w = ImGui::GetColumnWidth();
@@ -1472,7 +1599,7 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                 if (hover_t > 0.01f) {
                     ImVec4 bar_col = (is_selected || is_batch)
                         ? acc
-                        : ImVec4(acc.x, acc.y, acc.z, 0.50f * hover_t);
+                        : ImVec4(acc.x, acc.y, acc.z, 0.45f * hover_t);
                     dl->AddRectFilled(
                         ImVec2(rmin.x, row_top + 4.0f),
                         ImVec2(rmin.x + 3.0f, rmax.y - 4.0f),
@@ -1480,7 +1607,7 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                     );
                 }
 
-                const float icon_sz = std::clamp(actual_row_h - 12.0f, 16.0f, 20.0f);
+                const float icon_sz = std::clamp(actual_row_h - 12.0f, 18.0f, 22.0f);
                 const float icon_x = cell_pos.x + 8.0f;
                 const float icon_y = std::floor(row_top + (actual_row_h - icon_sz) * 0.5f);
                 ImTextureID app_tex = icons_ ? icons_->get_app_icon(app) : static_cast<ImTextureID>(0);
@@ -1540,36 +1667,18 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                 ImVec2 pub_pos = ImGui::GetCursorScreenPos();
                 float pub_w = ImGui::GetColumnWidth();
                 std::string pub_txt = app.publisher.empty() ? "-" : app.publisher;
-                draw_clipped_text(dl, pub_pos.x, text_y, pub_w - 6.0f, color_to_u32(kTextMuted), pub_txt);
+                draw_clipped_text(dl, pub_pos.x, text_y, pub_w - 6.0f, color_to_u32(kTextPrimary), pub_txt);
 
-                // Column 2: Size (right-aligned + subtle micro-bar)
+                // Column 2: Size
                 ImGui::TableNextColumn();
                 ImVec2 s_pos = ImGui::GetCursorScreenPos();
                 float s_col_w = ImGui::GetColumnWidth();
                 std::string size_str = format_size_kb(app.estimated_size_kb);
                 ImVec2 size_sz = ImGui::CalcTextSize(size_str.c_str());
                 float size_x = std::max(s_pos.x, s_pos.x + s_col_w - size_sz.x - 4.0f);
+                dl->AddText(ImVec2(size_x, text_y), color_to_u32(kTextPrimary), size_str.c_str());
 
-                if (app.estimated_size_kb > 0) {
-                    float frac = std::clamp(
-                        std::sqrt(static_cast<float>(app.estimated_size_kb) / static_cast<float>(max_shown_size_kb_)),
-                        0.06f, 1.0f
-                    );
-                    ImVec4 bar_tint = (app.estimated_size_kb >= 512000)
-                        ? ImVec4(kWarning.x, kWarning.y, kWarning.z, 0.24f)
-                        : ImVec4(acc.x, acc.y, acc.z, 0.20f);
-                    float bar_w = std::max(4.0f, (s_col_w - 8.0f) * frac);
-                    float bar_right = s_pos.x + s_col_w - 4.0f;
-                    dl->AddRectFilled(
-                        ImVec2(bar_right - bar_w, rmax.y - 4.0f),
-                        ImVec2(bar_right, rmax.y - 2.0f),
-                        color_to_u32(bar_tint), 1.0f
-                    );
-                }
-                ImVec4 size_col = (app.estimated_size_kb >= 512000) ? kWarning : kTextPrimary;
-                dl->AddText(ImVec2(size_x, text_y), color_to_u32(size_col), size_str.c_str());
-
-                // Column 3: Install Date (right-aligned)
+                // Column 3: Install Date
                 ImGui::TableNextColumn();
                 ImVec2 d_pos = ImGui::GetCursorScreenPos();
                 float d_col_w = ImGui::GetColumnWidth();
@@ -1578,7 +1687,7 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                 float date_x = std::max(d_pos.x, d_pos.x + d_col_w - date_sz.x - 4.0f);
                 dl->AddText(ImVec2(date_x, text_y), color_to_u32(kTextMuted), date_str.c_str());
 
-                // Column 4: Dedicated Status Badge Column (Preview 3)
+                // Column 4: Status Badge
                 ImGui::TableNextColumn();
                 const char* badge_text = nullptr;
                 ImVec4 badge_col = acc;
@@ -1607,9 +1716,8 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
 
                 if (badge_text) {
                     ImVec2 b_cell = ImGui::GetCursorScreenPos();
-                    float b_col_w = ImGui::GetColumnWidth();
                     ImVec2 b_sz = calc_badge_size(badge_text);
-                    float bx = std::max(b_cell.x, b_cell.x + b_col_w - b_sz.x - 4.0f);
+                    float bx = b_cell.x + 2.0f;
                     float by = std::floor(row_top + (actual_row_h - b_sz.y) * 0.5f);
                     draw_pill_badge_at(dl, ImVec2(bx, by), badge_text, badge_col);
                 }
@@ -1639,7 +1747,6 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
 
     float h = std::max(120.0f, ImGui::GetContentRegionAvail().y - bottom_reserve);
 
-    // Draw crisp vertical hairline divider separating table and drawer (Preview 3)
     ImVec2 div_pos = ImGui::GetCursorScreenPos();
     ImGui::GetWindowDrawList()->AddLine(
         ImVec2(div_pos.x, div_pos.y),
@@ -1649,8 +1756,8 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
     );
 
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::clamp(drawer_spring_.value, 0.0f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 12.0f));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, kBgSurface);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, kBgDrawer);
     ImGui::BeginChild("##DetailsDrawer", ImVec2(drawer_width, h), ImGuiChildFlags_AlwaysUseWindowPadding);
     if (!sel) {
         ImGui::EndChild();
@@ -1662,22 +1769,23 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
     sync_note_buffer(sel->id);
     start_signature_check(*sel);
 
-    // Header: 34px icon + Name & Version + Publisher + close button
     ImTextureID sel_tex = icons_ ? icons_->get_app_icon(*sel) : static_cast<ImTextureID>(0);
     if (sel_tex != static_cast<ImTextureID>(0)) {
         ImVec2 ip = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddImage(sel_tex, ip, ImVec2(ip.x + 34.0f, ip.y + 34.0f));
-        ImGui::Dummy(ImVec2(34.0f, 34.0f));
-        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::GetWindowDrawList()->AddImage(sel_tex, ip, ImVec2(ip.x + 36.0f, ip.y + 36.0f));
+        ImGui::Dummy(ImVec2(36.0f, 36.0f));
+        ImGui::SameLine(0.0f, 12.0f);
     }
 
     ImGui::BeginGroup();
     float hdr_avail = ImGui::GetContentRegionAvail().x - 26.0f;
     ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + std::max(60.0f, hdr_avail));
+    if (font_bold_) ImGui::PushFont(font_bold_);
     ImGui::TextColored(kTextPrimary, "%s", sel->name.c_str());
+    if (font_bold_) ImGui::PopFont();
     if (!sel->version.empty()) {
         ImGui::SameLine(0.0f, 6.0f);
-        ImGui::TextColored(kTextDim, "v%s", sel->version.c_str());
+        ImGui::TextColored(kTextMuted, "v%s", sel->version.c_str());
     }
     ImGui::PopTextWrapPos();
     if (!sel->publisher.empty()) {
@@ -1700,6 +1808,11 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
     auto sig_it = sig_cache_.find(sel->id);
     if (sig_it != sig_cache_.end()) {
         if (sig_it->second.valid) {
+            ImVec2 cp = ImGui::GetCursorScreenPos();
+            float lh = ImGui::GetTextLineHeight();
+            draw_vec_icon(ImGui::GetWindowDrawList(), VecIcon::Check, ImVec2(cp.x + 6.0f, cp.y + lh * 0.5f), 5.5f, color_to_u32(kSuccess));
+            ImGui::Dummy(ImVec2(14.0f, lh));
+            ImGui::SameLine(0.0f, 4.0f);
             ImGui::TextColored(kSuccess, "%s", sig_it->second.status.c_str());
         } else {
             ImGui::TextColored(kTextMuted, "%s", sig_it->second.status.c_str());
@@ -1712,8 +1825,10 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
 
     const ImVec4 acc = accent_color();
     float avail_w = ImGui::GetContentRegionAvail().x;
-    float gap = 6.0f;
-    float third_w = std::max(1.0f, (avail_w - gap * 2.0f) / 3.0f);
+    float gap = 7.0f;
+    float w_col1 = std::max(1.0f, (avail_w - gap * 2.0f) * 0.28f);
+    float w_col2 = std::max(1.0f, (avail_w - gap * 2.0f) * 0.36f);
+    float w_col3 = std::max(1.0f, avail_w - w_col1 - w_col2 - gap * 2.0f);
 
     if (!sel->available_version.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kSuccess.x, kSuccess.y, kSuccess.z, 0.16f));
@@ -1721,33 +1836,33 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(kSuccess.x, kSuccess.y, kSuccess.z, 0.65f));
         ImGui::PushStyleColor(ImGuiCol_Text, kSuccess);
         std::string up_lbl = "Upgrade to " + sel->available_version + " (WinGet)";
-        if (ImGui::Button(up_lbl.c_str(), ImVec2(avail_w, 28.0f))) {
+        if (ImGui::Button(up_lbl.c_str(), ImVec2(avail_w, 29.0f))) {
             start_winget_upgrade(*sel);
         }
         ImGui::PopStyleColor(4);
     }
 
-    // 2x3 Compact Action Button Grid (Preview 3)
-    // Row 1: Uninstall | Force Remove | Scan Leftovers
+    // 2x3 Action Grid
     bool can_uninstall = !sel->is_protected && !has_hunter_portable_ && sel->hive != RegHive::Portable;
     if (!can_uninstall) ImGui::BeginDisabled();
     ImGui::PushStyleColor(ImGuiCol_Button, acc);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accent_hover_color());
     ImGui::PushStyleColor(ImGuiCol_Border, acc);
-    if (ImGui::Button("Uninstall", ImVec2(third_w, 29.0f))) {
+    ImGui::PushStyleColor(ImGuiCol_Text, kTextOnAccent);
+    if (ImGui::Button("Uninstall", ImVec2(w_col1, 30.0f))) {
         request_uninstall(*sel, false);
     }
-    ImGui::PopStyleColor(3);
+    ImGui::PopStyleColor(4);
     if (!can_uninstall) ImGui::EndDisabled();
 
     ImGui::SameLine(0.0f, gap);
     bool can_force = !sel->is_protected && sel->hive != RegHive::StoreAppX;
     if (!can_force) ImGui::BeginDisabled();
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kDanger.x, kDanger.y, kDanger.z, 0.14f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(kDanger.x, kDanger.y, kDanger.z, 0.28f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(kDanger.x, kDanger.y, kDanger.z, 0.72f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.165f, 0.098f, 0.118f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.240f, 0.125f, 0.145f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(kDanger.x, kDanger.y, kDanger.z, 0.80f));
     ImGui::PushStyleColor(ImGuiCol_Text, kDanger);
-    if (ImGui::Button("Force Remove", ImVec2(third_w, 29.0f))) {
+    if (ImGui::Button("Force Remove", ImVec2(w_col2, 30.0f))) {
         request_force_remove(*sel);
     }
     ImGui::PopStyleColor(4);
@@ -1755,14 +1870,13 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
 
     ImGui::SameLine(0.0f, gap);
     if (sel->hive == RegHive::StoreAppX) ImGui::BeginDisabled();
-    if (ImGui::Button("Leftovers", ImVec2(third_w, 29.0f))) {
+    if (ImGui::Button("Scan Leftovers", ImVec2(w_col3, 30.0f))) {
         start_leftover_scan(*sel, false);
     }
     if (sel->hive == RegHive::StoreAppX) ImGui::EndDisabled();
 
-    // Row 2: Unlock/Protect | WinGet Remove | Open Folder
     if (has_hunter_portable_) ImGui::BeginDisabled();
-    if (ImGui::Button(sel->is_protected ? "Unlock" : "Protect", ImVec2(third_w, 28.0f))) {
+    if (ImGui::Button(sel->is_protected ? "Unlock App" : "Protect App", ImVec2(w_col1, 29.0f))) {
         toggle_app_protected(*sel);
     }
     if (has_hunter_portable_) ImGui::EndDisabled();
@@ -1770,29 +1884,28 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
     ImGui::SameLine(0.0f, gap);
     bool can_winget = !sel->is_protected && !has_hunter_portable_ && sel->hive != RegHive::Portable;
     if (!can_winget) ImGui::BeginDisabled();
-    if (ImGui::Button("WinGet", ImVec2(third_w, 28.0f))) {
+    if (ImGui::Button("WinGet Remove", ImVec2(w_col2, 29.0f))) {
         request_winget_uninstall(*sel);
     }
     if (!can_winget) ImGui::EndDisabled();
 
     ImGui::SameLine(0.0f, gap);
     if (sel->install_location.empty()) ImGui::BeginDisabled();
-    if (ImGui::Button("Open Folder", ImVec2(third_w, 28.0f))) {
+    if (ImGui::Button("Open Folder", ImVec2(w_col3, 29.0f))) {
         if (!open_install_folder(*sel)) push_toast("Folder not found on disk.", kWarning);
     }
     if (sel->install_location.empty()) ImGui::EndDisabled();
 
-    draw_hairline_divider(6.0f);
+    draw_local_divider(8.0f);
 
-    // Sleek aligned Key-Value list (Preview 3)
     if (ImGui::BeginTable("##DrawerMeta", 2, ImGuiTableFlags_None)) {
-        ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+        ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 88.0f);
         ImGui::TableSetupColumn("Val", ImGuiTableColumnFlags_WidthStretch);
 
         auto kv_row = [](const char* k, const std::string& v) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextColored(kTextDim, "%s", k);
+            ImGui::TextColored(kTextMuted, "- %s", k);
             ImGui::TableNextColumn();
             ImGui::TextWrapped("%s", v.empty() ? "-" : v.c_str());
         };
@@ -1805,20 +1918,22 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(kTextDim, "Note:");
+        ImGui::TextColored(kTextMuted, "- Note:");
         ImGui::TableNextColumn();
         ImGui::SetNextItemWidth(-1.0f);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
         if (ImGui::InputTextWithHint("##AppNote", "Add custom note...", note_buf_, sizeof(note_buf_))) {
             if (note_buf_[0] == '\0') settings_.app_notes.erase(sel->id);
             else settings_.app_notes[sel->id] = note_buf_;
             persist_settings();
         }
+        ImGui::PopStyleColor(2);
         ImGui::EndTable();
     }
 
-    draw_hairline_divider(6.0f);
+    draw_local_divider(8.0f);
 
-    // Collapsible Registry keys section (Preview 3)
     if (ImGui::TreeNodeEx("Registry keys", ImGuiTreeNodeFlags_SpanAvailWidth)) {
         ImGui::Spacing();
         ImGui::TextWrapped("%s", sel->full_reg_path().c_str());
@@ -1838,7 +1953,7 @@ void AppUI::draw_details_drawer(float drawer_width, float bottom_reserve) {
 void AppUI::draw_batch_bar(float batch_bar_height) {
     const ImVec4 acc = accent_color();
     int selected = count_batch_selected();
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, kBgElevated);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, kBgControl);
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(acc.x, acc.y, acc.z, 0.55f));
     ImGui::BeginChild("##BatchBar", ImVec2(0.0f, batch_bar_height), ImGuiChildFlags_Borders);
 
@@ -2007,9 +2122,10 @@ void AppUI::draw_snapshots_view(float bottom_reserve) {
 
     ImGui::PushStyleColor(ImGuiCol_Button, acc);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accent_hover_color());
+    ImGui::PushStyleColor(ImGuiCol_Text, kTextOnAccent);
     if (is_capturing_snap_) ImGui::BeginDisabled();
     if (ImGui::Button("1. Take Pre-Install Snapshot", ImVec2(196.0f, 28.0f))) start_snapshot_capture(false);
-    ImGui::PopStyleColor(2);
+    ImGui::PopStyleColor(3);
 
     ImGui::SameLine();
     if (!baseline_snap_.valid) ImGui::BeginDisabled();
@@ -2096,6 +2212,7 @@ void AppUI::draw_junk_view(float dt, float bottom_reserve) {
 
     ImGui::PushStyleColor(ImGuiCol_Button, acc);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accent_hover_color());
+    ImGui::PushStyleColor(ImGuiCol_Text, kTextOnAccent);
     if (is_scanning_junk_) {
         ImGui::BeginDisabled();
         ImGui::Button("Scanning...", ImVec2(140.0f, 28.0f));
@@ -2103,7 +2220,7 @@ void AppUI::draw_junk_view(float dt, float bottom_reserve) {
     } else if (ImGui::Button("Scan Junk Now", ImVec2(140.0f, 28.0f))) {
         start_junk_scan();
     }
-    ImGui::PopStyleColor(2);
+    ImGui::PopStyleColor(3);
 
     ImGui::SameLine();
     int sel_count = 0;
@@ -2238,7 +2355,7 @@ void AppUI::draw_history_view(float bottom_reserve) {
 
 void AppUI::draw_status_bar() {
     draw_hairline_divider(3.0f);
-    ImGui::TextColored(kTextDim, "Ctrl+F Search  |  Ctrl+Click Batch  |  Drag & Drop file  |  F5 Refresh");
+    ImGui::TextColored(kTextMuted, "Ctrl+F Search  -  Ctrl+Click Batch  -  Drag & Drop file  -  F5 Refresh");
 
     char right_buf[160]{};
     ImVec4 right_col = kTextMuted;
@@ -2255,12 +2372,12 @@ void AppUI::draw_status_bar() {
         std::snprintf(right_buf, sizeof(right_buf), "Uninstaller active...");
         right_col = accent_color();
     } else if (size_scanner_.is_running()) {
-        std::snprintf(right_buf, sizeof(right_buf), "%zu Apps  |  %s  |  Sizing (%d/%d)...",
+        std::snprintf(right_buf, sizeof(right_buf), "%zu Apps  -  %s  -  Sizing (%d/%d)...",
                       filtered_indices_.size(), format_size_kb(shown_size_kb_).c_str(),
                       size_scanner_.completed_count(), size_scanner_.total_count());
         right_col = accent_color();
     } else {
-        std::snprintf(right_buf, sizeof(right_buf), "%zu Apps  |  %s  |  Ready",
+        std::snprintf(right_buf, sizeof(right_buf), "%zu Apps  -  %s  -  Ready",
                       filtered_indices_.size(), format_size_kb(shown_size_kb_).c_str());
     }
 
@@ -2346,7 +2463,7 @@ void AppUI::draw_reboot_queue_modal() {
 
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Button, kWarning);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.05f, 0.06f, 0.08f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, kTextOnAccent);
         if (ImGui::Button("Queue for Reboot (Admin)", ImVec2(180.0f, 28.0f))) {
             int q = queue_delete_on_reboot(locked_delete_paths_);
             if (q > 0) {
@@ -2598,7 +2715,9 @@ void AppUI::draw_about_modal() {
 
         ImGui::SameLine(0.0f, 12.0f);
         ImGui::BeginGroup();
+        if (font_bold_) ImGui::PushFont(font_bold_);
         ImGui::TextColored(kTextPrimary, "UninstallBai");
+        if (font_bold_) ImGui::PopFont();
         ImGui::TextColored(accent_color(), "Version %s  (Windows x64 Native)", kAppVersion);
         ImGui::TextColored(kTextMuted, "Developed by leebayouk");
         ImGui::EndGroup();
@@ -2630,8 +2749,9 @@ void AppUI::draw_about_modal() {
 
         ImGui::PushStyleColor(ImGuiCol_Button, accent_color());
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accent_hover_color());
+        ImGui::PushStyleColor(ImGuiCol_Text, kTextOnAccent);
         if (ImGui::Button("GitHub Repo", ImVec2(114.0f, 28.0f))) open_url(repo_url);
-        ImGui::PopStyleColor(2);
+        ImGui::PopStyleColor(3);
 
         ImGui::SameLine();
         if (ImGui::Button("Releases", ImVec2(98.0f, 28.0f))) open_url(rel_url);
@@ -2669,7 +2789,7 @@ void AppUI::draw_toasts(float dt) {
         float x = vp->Pos.x + vp->Size.x - 16.0f - box_w + (1.0f - t.anim.value) * 38.0f;
         y -= box_h;
 
-        ImVec4 bg = kBgElevated;
+        ImVec4 bg = kBgControl;
         bg.w = 0.96f * a;
         ImVec4 border = t.accent;
         border.w = 0.85f * a;
