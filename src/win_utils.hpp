@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Windows.h>
-#include <KnownFolders.h>
+#include <ShlObj.h>
 #include <string>
 
 namespace ub {
