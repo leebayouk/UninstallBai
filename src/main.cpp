@@ -103,6 +103,7 @@ struct D3DContext {
 
 D3DContext g_d3d;
 std::wstring g_pending_drop_path;
+float g_pending_dpi_scale = 0.0f;
 
 void apply_rounded_window_frame(HWND hwnd) {
     if (!hwnd) return;
@@ -220,6 +221,23 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DragFinish(drop);
             return 0;
         }
+        case WM_DPICHANGED: {
+            float new_dpi = static_cast<float>(HIWORD(wp)) / 96.0f;
+            if (new_dpi < 1.0f) new_dpi = 1.0f;
+            g_pending_dpi_scale = new_dpi;
+            const RECT* suggested = reinterpret_cast<const RECT*>(lp);
+            if (suggested) {
+                SetWindowPos(
+                    hwnd, nullptr,
+                    suggested->left, suggested->top,
+                    suggested->right - suggested->left,
+                    suggested->bottom - suggested->top,
+                    SWP_NOZORDER | SWP_NOACTIVATE
+                );
+            }
+            apply_rounded_window_frame(hwnd);
+            return 0;
+        }
         case WM_SIZE:
             if (wp != SIZE_MINIMIZED) {
                 g_d3d.pending_w = LOWORD(lp);
@@ -243,6 +261,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     if (ub::try_run_cli(cli_exit)) {
         CoUninitialize();
         return cli_exit;
+    }
+
+    HANDLE single_mutex = CreateMutexW(nullptr, TRUE, L"Local\\UninstallBai_SingleInstance_Mutex");
+    if (single_mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+        HWND existing = FindWindowW(L"UninstallBaiWindowClass", nullptr);
+        if (existing) {
+            if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
+            SetForegroundWindow(existing);
+        }
+        CloseHandle(single_mutex);
+        CoUninitialize();
+        return 0;
     }
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -344,6 +374,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         }
         if (!running || ui.should_quit()) break;
 
+        if (g_pending_dpi_scale > 0.0f) {
+            dpi_scale = g_pending_dpi_scale;
+            g_pending_dpi_scale = 0.0f;
+            io.Fonts->Clear();
+            ImFont* new_reg = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 15.5f * dpi_scale);
+            if (!new_reg) io.Fonts->AddFontDefault();
+            font_bold = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 16.0f * dpi_scale);
+            font_title = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 18.5f * dpi_scale);
+            ImGui_ImplDX11_InvalidateDeviceObjects();
+            ImGui_ImplDX11_CreateDeviceObjects();
+            ui.set_fonts(font_bold, font_title);
+            ui.apply_theme(dpi_scale);
+            idle_frames = 0;
+        }
+
         if (!g_pending_drop_path.empty()) {
             std::wstring dropped = std::move(g_pending_drop_path);
             g_pending_drop_path.clear();
@@ -413,6 +458,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     UnregisterClassW(wc.lpszClassName, instance);
     if (icon_big) DestroyIcon(icon_big);
     if (icon_sm)  DestroyIcon(icon_sm);
+    if (single_mutex) CloseHandle(single_mutex);
     CoUninitialize();
     return 0;
 }

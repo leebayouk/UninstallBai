@@ -36,6 +36,7 @@ constexpr ImVec4 kDanger       = { 0.898f, 0.325f, 0.353f, 1.0f };
 constexpr ImVec4 kSuccess      = { 0.204f, 0.827f, 0.600f, 1.0f };
 constexpr ImVec4 kWarning      = { 0.918f, 0.612f, 0.220f, 1.0f };
 constexpr ImVec4 kPurple       = { 0.631f, 0.486f, 0.980f, 1.0f };
+constexpr ImVec4 kCyan         = { 0.220f, 0.741f, 0.973f, 1.0f };
 
 constexpr ImVec4 kAccentPresets[5] = {
     { 0.302f, 0.639f, 1.000f, 1.0f },
@@ -60,6 +61,7 @@ enum class VecIcon {
     Camera,
     Broom,
     History,
+    Sliders,
     Check
 };
 
@@ -92,7 +94,7 @@ void draw_vec_icon(ImDrawList* dl, VecIcon icon, ImVec2 center, float r, ImU32 c
         case VecIcon::Gear: {
             dl->AddCircle(center, r * 0.34f, col, 12, lw);
             dl->AddCircle(center, r * 0.68f, col, 12, lw * 0.9f);
-            for (int i = 0; i < 6; ++i) {
+            for (int i = 0; i < 8; ++i) {
                 float a = i * 1.0471975f;
                 dl->AddLine(
                     ImVec2(center.x + std::cos(a) * r * 0.65f, center.y + std::sin(a) * r * 0.65f),
@@ -162,6 +164,13 @@ void draw_vec_icon(ImDrawList* dl, VecIcon icon, ImVec2 center, float r, ImU32 c
             dl->PathStroke(col, 0, lw);
             dl->AddLine(center, ImVec2(center.x, center.y - r * 0.42f), col, lw);
             dl->AddLine(center, ImVec2(center.x + r * 0.36f, center.y + r * 0.18f), col, lw);
+            break;
+        }
+        case VecIcon::Sliders: {
+            dl->AddLine(ImVec2(center.x - r * 0.75f, center.y - r * 0.42f), ImVec2(center.x + r * 0.75f, center.y - r * 0.42f), col, lw);
+            dl->AddCircleFilled(ImVec2(center.x - r * 0.25f, center.y - r * 0.42f), r * 0.22f, col);
+            dl->AddLine(ImVec2(center.x - r * 0.75f, center.y + r * 0.42f), ImVec2(center.x + r * 0.75f, center.y + r * 0.42f), col, lw);
+            dl->AddCircleFilled(ImVec2(center.x + r * 0.28f, center.y + r * 0.42f), r * 0.22f, col);
             break;
         }
         case VecIcon::Check: {
@@ -329,6 +338,7 @@ AppUI::AppUI() {
 }
 
 AppUI::~AppUI() {
+    live_tracer_.stop();
     size_scanner_.stop();
     scan_progress_.cancel.store(true);
     junk_progress_.cancel.store(true);
@@ -458,6 +468,14 @@ void AppUI::refresh_extensions_async() {
     is_scanning_ext_ = true;
     ext_future_ = std::async(std::launch::async, []() {
         return scan_browser_extensions();
+    });
+}
+
+void AppUI::refresh_features_async() {
+    if (is_scanning_features_) return;
+    is_scanning_features_ = true;
+    features_future_ = std::async(std::launch::async, []() {
+        return scan_windows_features_and_appx();
     });
 }
 
@@ -647,6 +665,7 @@ void AppUI::start_batch_uninstall() {
         return;
     }
     batch_queue_.clear();
+    batch_completed_apps_.clear();
     for (auto& a : apps_) {
         if (a.selected_batch && !a.is_protected) {
             batch_queue_.push_back(a);
@@ -658,6 +677,7 @@ void AppUI::start_batch_uninstall() {
     batch_running_ = true;
     InstalledApp next = batch_queue_.front();
     batch_queue_.pop_front();
+    batch_completed_apps_.push_back(next);
     execute_uninstall(next, settings_.quiet_batch);
 }
 
@@ -673,6 +693,22 @@ void AppUI::start_leftover_scan(const InstalledApp& app, bool include_uninstall_
 
     scan_future_ = std::async(std::launch::async, [this, app, include_uninstall_key]() {
         return scan_leftovers(app, include_uninstall_key, scan_progress_);
+    });
+}
+
+void AppUI::start_batch_leftover_scan(const std::vector<InstalledApp>& apps) {
+    if (is_scanning_leftovers_ || apps.empty()) return;
+    scan_target_app_ = InstalledApp{};
+    scan_target_app_.name = "Batch Uninstall (" + std::to_string(apps.size()) + " apps)";
+    leftovers_.clear();
+    scan_progress_.cancel.store(false);
+    scan_progress_.fraction.store(0.0f);
+    scan_bar_anim_ = 0.0f;
+    is_scanning_leftovers_ = true;
+    leftover_modal_open_ = true;
+
+    scan_future_ = std::async(std::launch::async, [this, apps]() {
+        return scan_leftovers_batch(apps, scan_progress_);
     });
 }
 
@@ -758,6 +794,8 @@ void AppUI::handle_shortcuts() {
         if (workspace_ == WorkspaceTab::Apps && !is_refreshing_) refresh_apps_async();
         else if (workspace_ == WorkspaceTab::Startup && !is_scanning_startup_) refresh_startup_async();
         else if (workspace_ == WorkspaceTab::Extensions && !is_scanning_ext_) refresh_extensions_async();
+        else if (workspace_ == WorkspaceTab::Features && !is_scanning_features_) refresh_features_async();
+        else if (workspace_ == WorkspaceTab::Features) refresh_features_async();
         else if (workspace_ == WorkspaceTab::History) refresh_history();
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -776,9 +814,67 @@ void AppUI::handle_shortcuts() {
             }
         }
     }
-    if (workspace_ == WorkspaceTab::Apps && !io.WantTextInput &&
-        !leftover_modal_open_ && !about_modal_open_ && !settings_modal_open_ && !proc_blocker_open_ && !reboot_modal_open_ &&
-        !selected_id_.empty() && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+    const bool apps_nav_ready = (workspace_ == WorkspaceTab::Apps && !io.WantTextInput &&
+        !leftover_modal_open_ && !about_modal_open_ && !settings_modal_open_ && !proc_blocker_open_ && !reboot_modal_open_);
+
+    if (apps_nav_ready && !filtered_indices_.empty()) {
+        int cur_pos = -1;
+        if (!selected_id_.empty()) {
+            for (int i = 0; i < static_cast<int>(filtered_indices_.size()); ++i) {
+                if (apps_[filtered_indices_[i]].id == selected_id_) {
+                    cur_pos = i;
+                    break;
+                }
+            }
+        }
+
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true)) {
+            int next_pos = (cur_pos < 0) ? 0 : std::min(static_cast<int>(filtered_indices_.size()) - 1, cur_pos + 1);
+            const auto& app = apps_[filtered_indices_[next_pos]];
+            has_hunter_portable_ = false;
+            select_app_id(app.id);
+            sync_note_buffer(app.id);
+            start_signature_check(app);
+            scroll_to_selected_ = true;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true)) {
+            int prev_pos = (cur_pos <= 0) ? 0 : (cur_pos - 1);
+            const auto& app = apps_[filtered_indices_[prev_pos]];
+            has_hunter_portable_ = false;
+            select_app_id(app.id);
+            sync_note_buffer(app.id);
+            start_signature_check(app);
+            scroll_to_selected_ = true;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) && cur_pos < 0) {
+            const auto& app = apps_[filtered_indices_[0]];
+            has_hunter_portable_ = false;
+            select_app_id(app.id);
+            sync_note_buffer(app.id);
+            start_signature_check(app);
+            scroll_to_selected_ = true;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && cur_pos >= 0) {
+            auto& app = apps_[filtered_indices_[cur_pos]];
+            if (app.is_protected) {
+                push_toast(app.name + " is Protected (cannot batch-select).", kWarning);
+            } else {
+                app.selected_batch = !app.selected_batch;
+            }
+        } else if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false)) {
+            bool any_unselected = false;
+            for (int idx : filtered_indices_) {
+                if (!apps_[idx].is_protected && !apps_[idx].selected_batch) {
+                    any_unselected = true;
+                    break;
+                }
+            }
+            for (int idx : filtered_indices_) {
+                if (!apps_[idx].is_protected) {
+                    apps_[idx].selected_batch = any_unselected;
+                }
+            }
+        }
+    }
+
+    if (apps_nav_ready && !selected_id_.empty() && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
         for (const auto& a : apps_) {
             if (a.id == selected_id_) {
                 request_uninstall(a, false);
@@ -970,13 +1066,16 @@ void AppUI::poll_async_tasks() {
             if (batch_running_ && !batch_queue_.empty()) {
                 InstalledApp next = batch_queue_.front();
                 batch_queue_.pop_front();
+                batch_completed_apps_.push_back(next);
                 execute_uninstall(next, settings_.quiet_batch);
             } else {
                 bool was_batch = batch_running_;
                 batch_running_ = false;
                 refresh_apps_async();
                 if (was_batch) {
-                    push_toast("Batch uninstall queue completed.", kSuccess);
+                    push_toast("Batch uninstall finished. Scanning combined leftovers...", kSuccess);
+                    start_batch_leftover_scan(batch_completed_apps_);
+                    batch_completed_apps_.clear();
                 } else {
                     push_toast("Uninstaller finished. Scanning leftovers...", kSuccess);
                     if (active_uninstall_app_.hive != RegHive::StoreAppX) {
@@ -984,6 +1083,37 @@ void AppUI::poll_async_tasks() {
                     }
                 }
             }
+        }
+    }
+
+
+    if (live_tracer_.is_running()) {
+        live_tracer_.poll_new_items(snap_diff_items_);
+    }
+
+    if (is_scanning_features_ && features_future_.valid() &&
+        features_future_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        FeaturesScanResult res = features_future_.get();
+        win_features_ = std::move(res.features);
+        prov_appx_ = std::move(res.provisioned_appx);
+        is_scanning_features_ = false;
+        features_loaded_ = true;
+        if (!res.error.empty()) {
+            push_toast(res.error, kWarning);
+        }
+    }
+
+    if (is_running_feature_op_ && feature_op_future_.valid() &&
+        feature_op_future_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        auto [ok, msg] = feature_op_future_.get();
+        is_running_feature_op_ = false;
+        if (ok) {
+            push_toast(msg.empty() ? ("Completed: " + feature_op_label_) : msg, kSuccess);
+            append_history("Windows Feature", feature_op_label_, 0);
+            refresh_history();
+            refresh_features_async();
+        } else {
+            push_toast(msg.empty() ? ("Failed: " + feature_op_label_) : msg, kDanger);
         }
     }
 
@@ -1014,6 +1144,9 @@ void AppUI::rebuild_filtered_indices() {
                 break;
             case AppFilter::Store:
                 if (a.hive != RegHive::StoreAppX) continue;
+                break;
+            case AppFilter::PkgMgr:
+                if (a.hive != RegHive::PackageManager) continue;
                 break;
             case AppFilter::Portable:
                 if (a.hive != RegHive::Portable) continue;
@@ -1073,9 +1206,9 @@ bool AppUI::render(float dt) {
 
     bool animating = is_refreshing_ || is_scanning_leftovers_ || is_scanning_startup_ || is_scanning_ext_ ||
                      is_scanning_junk_ || is_checking_updates_ || is_downloading_update_ || is_checking_winget_ ||
-                     is_capturing_snap_ || hunter_active_ || !sig_checking_id_.empty() ||
+                     is_capturing_snap_ || is_scanning_features_ || is_running_feature_op_ || live_tracer_.is_running() || hunter_active_ || !sig_checking_id_.empty() ||
                      (active_uninstall_proc_ != nullptr) || !toasts_.empty();
-    if (is_refreshing_ || is_downloading_update_ || is_scanning_junk_ || is_checking_winget_ || is_capturing_snap_) {
+    if (is_refreshing_ || is_downloading_update_ || is_scanning_junk_ || is_checking_winget_ || is_capturing_snap_ || is_scanning_features_ || is_running_feature_op_) {
         shimmer_time_ += dt;
     }
 
@@ -1141,6 +1274,9 @@ bool AppUI::render(float dt) {
         draw_extensions_view(status_bar_h);
     } else if (workspace_ == WorkspaceTab::Snapshots) {
         draw_snapshots_view(status_bar_h);
+    } else if (workspace_ == WorkspaceTab::Features) {
+        if (!features_loaded_ && !is_scanning_features_) refresh_features_async();
+        draw_features_view(status_bar_h);
     } else if (workspace_ == WorkspaceTab::JunkSweep) {
         draw_junk_view(dt, status_bar_h);
     } else if (workspace_ == WorkspaceTab::History) {
@@ -1350,6 +1486,7 @@ void AppUI::draw_top_bar(float dt) {
     if (smooth_icon_only_button("##TopRefresh", VecIcon::Refresh, bar_h, "Refresh (F5)", is_refreshing_, acc, btn_hover_anim_["refresh"], dt)) {
         if (workspace_ == WorkspaceTab::Startup) refresh_startup_async();
         else if (workspace_ == WorkspaceTab::Extensions) refresh_extensions_async();
+        else if (workspace_ == WorkspaceTab::Features) refresh_features_async();
         else if (workspace_ == WorkspaceTab::History) refresh_history();
         else refresh_apps_async();
     }
@@ -1415,7 +1552,7 @@ void AppUI::draw_top_bar(float dt) {
         }
     }
 
-    if (is_refreshing_ || is_checking_winget_ || is_capturing_snap_) {
+    if (is_refreshing_ || is_checking_winget_ || is_capturing_snap_ || is_scanning_features_ || is_running_feature_op_) {
         ImVec2 pos = ImGui::GetCursorScreenPos();
         float w = ImGui::GetContentRegionAvail().x;
         float seg_w = w * 0.28f;
@@ -1442,6 +1579,7 @@ bool AppUI::draw_workspace_bar(float dt) {
         { "##TabStart", VecIcon::Rocket,  start_lbl,   WorkspaceTab::Startup },
         { "##TabExt",   VecIcon::Puzzle,  ext_lbl,     WorkspaceTab::Extensions },
         { "##TabSnap",  VecIcon::Camera,  "Snapshots", WorkspaceTab::Snapshots },
+        { "##TabFeat",  VecIcon::Sliders, "Features",  WorkspaceTab::Features },
         { "##TabJunk",  VecIcon::Broom,   "Junk",      WorkspaceTab::JunkSweep },
         { "##TabHist",  VecIcon::History, "History",   WorkspaceTab::History }
     };
@@ -1543,6 +1681,7 @@ bool AppUI::draw_filter_bar(float dt) {
         { "All",      AppFilter::All },
         { "Games",    AppFilter::Games },
         { "Store",    AppFilter::Store },
+        { "PkgMgr",   AppFilter::PkgMgr },
         { "Portable", AppFilter::Portable },
         { "100MB+",   AppFilter::Large },
         { "Orphans",  AppFilter::Orphans },
@@ -1747,6 +1886,20 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
             ? std::max(26.0f, font_h + 8.0f)
             : std::max(34.0f, font_h + 16.0f);
 
+        if (scroll_to_selected_ && !selected_id_.empty()) {
+            for (int i = 0; i < static_cast<int>(filtered_indices_.size()); ++i) {
+                if (apps_[filtered_indices_[i]].id == selected_id_) {
+                    float target_y = static_cast<float>(i) * (row_h + (settings_.compact_density ? 4.0f : 10.0f));
+                    float cur_y = ImGui::GetScrollY();
+                    float vis_h = ImGui::GetWindowHeight() - 36.0f;
+                    if (target_y < cur_y) ImGui::SetScrollY(target_y);
+                    else if (target_y + row_h > cur_y + vis_h) ImGui::SetScrollY(std::max(0.0f, target_y + row_h - vis_h));
+                    break;
+                }
+            }
+            scroll_to_selected_ = false;
+        }
+
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(filtered_indices_.size()));
         while (clipper.Step()) {
@@ -1923,6 +2076,9 @@ void AppUI::draw_app_table(float dt, float drawer_width, float bottom_reserve) {
                 } else if (app.hive == RegHive::GameLauncher) {
                     badge_text = "GAME";
                     badge_col = kSuccess;
+                } else if (app.hive == RegHive::PackageManager) {
+                    badge_text = "PKGMGR";
+                    badge_col = kCyan;
                 } else if (app.hive == RegHive::Portable) {
                     badge_text = "PORTABLE";
                     badge_col = kTextMuted;
@@ -2383,6 +2539,31 @@ void AppUI::draw_snapshots_view(float bottom_reserve) {
     if (!baseline_snap_.valid) ImGui::EndDisabled();
     if (is_capturing_snap_) ImGui::EndDisabled();
 
+    ImGui::SameLine(0.0f, 12.0f);
+    if (live_tracer_.is_running()) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kDanger.x, kDanger.y, kDanger.z, 0.22f));
+        ImGui::PushStyleColor(ImGuiCol_Border, kDanger);
+        ImGui::PushStyleColor(ImGuiCol_Text, kDanger);
+        if (ImGui::Button("Stop Live Trace", ImVec2(138.0f, 28.0f))) {
+            live_tracer_.stop();
+            push_toast("Real-time install tracer stopped.", kTextMuted);
+        }
+        ImGui::PopStyleColor(3);
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kSuccess.x, kSuccess.y, kSuccess.z, 0.16f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(kSuccess.x, kSuccess.y, kSuccess.z, 0.65f));
+        ImGui::PushStyleColor(ImGuiCol_Text, kSuccess);
+        if (ImGui::Button("Start Live Trace", ImVec2(138.0f, 28.0f))) {
+            snap_diff_items_.clear();
+            if (live_tracer_.start()) {
+                push_toast("Live install tracer watching files & registry...", kSuccess);
+            } else {
+                push_toast("Failed to start live tracer.", kDanger);
+            }
+        }
+        ImGui::PopStyleColor(3);
+    }
+
     int sel_count = 0;
     for (const auto& item : snap_diff_items_) if (item.selected) ++sel_count;
 
@@ -2409,7 +2590,10 @@ void AppUI::draw_snapshots_view(float bottom_reserve) {
     }
 
     ImGui::Spacing();
-    if (baseline_snap_.valid) {
+    if (live_tracer_.is_running()) {
+        ImGui::TextColored(kSuccess, "LIVE TRACE ACTIVE: Watching Program Files, AppData, ProgramData, HKCU/HKLM Software (%zu events captured).",
+                           snap_diff_items_.size());
+    } else if (baseline_snap_.valid) {
         ImGui::TextColored(kSuccess, "Baseline snapshot taken at %s (%zu paths, %zu registry keys tracked).",
                            baseline_snap_.timestamp.c_str(), baseline_snap_.fs_entries.size(), baseline_snap_.reg_entries.size());
     } else {
@@ -2452,6 +2636,154 @@ void AppUI::draw_snapshots_view(float bottom_reserve) {
         }
         ImGui::EndTable();
     }
+    ImGui::EndChild();
+}
+
+
+void AppUI::draw_features_view(float bottom_reserve) {
+    const ImVec4 acc = accent_color();
+    float h = std::max(120.0f, ImGui::GetContentRegionAvail().y - bottom_reserve);
+    ImGui::BeginChild("##FeaturesPane", ImVec2(0.0f, h), ImGuiChildFlags_None);
+
+    auto sub_btn = [&](const char* lbl, int idx) {
+        bool act = (features_subtab_ == idx);
+        ImGui::PushStyleColor(ImGuiCol_Button, act ? acc : kBgControl);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, act ? accent_hover_color() : kBgControlHov);
+        ImGui::PushStyleColor(ImGuiCol_Text, act ? kTextOnAccent : kTextMuted);
+        if (ImGui::Button(lbl, ImVec2(0.0f, 26.0f))) features_subtab_ = idx;
+        ImGui::PopStyleColor(3);
+    };
+
+    char f_lbl[48], p_lbl[48];
+    std::snprintf(f_lbl, sizeof(f_lbl), "Optional Features (%zu)", win_features_.size());
+    std::snprintf(p_lbl, sizeof(p_lbl), "Provisioned AppX (%zu)", prov_appx_.size());
+    sub_btn(f_lbl, 0);
+    ImGui::SameLine(0.0f, 6.0f);
+    sub_btn(p_lbl, 1);
+
+    ImGui::SameLine(0.0f, 14.0f);
+    ImGui::AlignTextToFramePadding();
+    if (is_scanning_features_) {
+        ImGui::TextColored(acc, "Querying Windows features & provisioned packages...");
+    } else if (is_running_feature_op_) {
+        ImGui::TextColored(kWarning, "Applying: %s...", feature_op_label_.c_str());
+    } else if (!is_admin_) {
+        ImGui::TextColored(kWarning, "Admin privileges required to modify Windows Features or Provisioned AppX.");
+    } else {
+        ImGui::TextColored(kTextMuted, "Filter using the top search bar (Ctrl+F).");
+    }
+
+    ImGui::Spacing();
+
+    ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH;
+    if (features_subtab_ == 0) {
+        if (ImGui::BeginTable("##WinFeatTable", 3, flags)) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn("Feature Name", ImGuiTableColumnFlags_WidthStretch, 0.68f);
+            ImGui::TableSetupColumn("State",        ImGuiTableColumnFlags_WidthFixed,   130.0f);
+            ImGui::TableSetupColumn("Action",       ImGuiTableColumnFlags_WidthFixed,   96.0f);
+            ImGui::TableHeadersRow();
+
+            for (size_t i = 0; i < win_features_.size(); ++i) {
+                const auto& f = win_features_[i];
+                if (search_buf_[0] != '\0' && !icontains(f.name, search_buf_) && !icontains(f.state, search_buf_)) continue;
+                ImGui::TableNextRow();
+                ImGui::PushID(static_cast<int>(i));
+
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(f.enabled ? kTextPrimary : kTextMuted, "%s", f.name.c_str());
+
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(f.enabled ? kSuccess : kTextDim, "%s", f.state.c_str());
+
+                ImGui::TableNextColumn();
+                bool disabled = is_running_feature_op_ || !is_admin_;
+                if (disabled) ImGui::BeginDisabled();
+                if (f.enabled) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kDanger.x, kDanger.y, kDanger.z, 0.16f));
+                    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(kDanger.x, kDanger.y, kDanger.z, 0.65f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, kDanger);
+                    if (ImGui::Button("Disable", ImVec2(82.0f, 0.0f))) {
+                        is_running_feature_op_ = true;
+                        feature_op_label_ = "Disable " + f.name;
+                        std::string fname = f.name;
+                        feature_op_future_ = std::async(std::launch::async, [fname]() {
+                            std::string err;
+                            bool ok = set_windows_feature_enabled(fname, false, err);
+                            return std::make_pair(ok, err);
+                        });
+                    }
+                    ImGui::PopStyleColor(3);
+                } else {
+                    if (ImGui::Button("Enable", ImVec2(82.0f, 0.0f))) {
+                        is_running_feature_op_ = true;
+                        feature_op_label_ = "Enable " + f.name;
+                        std::string fname = f.name;
+                        feature_op_future_ = std::async(std::launch::async, [fname]() {
+                            std::string err;
+                            bool ok = set_windows_feature_enabled(fname, true, err);
+                            return std::make_pair(ok, err);
+                        });
+                    }
+                }
+                if (disabled) ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+    } else {
+        if (ImGui::BeginTable("##ProvAppxTable", 4, flags)) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn("Display Name", ImGuiTableColumnFlags_WidthStretch, 0.34f);
+            ImGui::TableSetupColumn("Package Name", ImGuiTableColumnFlags_WidthStretch, 0.46f);
+            ImGui::TableSetupColumn("Version",      ImGuiTableColumnFlags_WidthFixed,   116.0f);
+            ImGui::TableSetupColumn("Action",       ImGuiTableColumnFlags_WidthFixed,   86.0f);
+            ImGui::TableHeadersRow();
+
+            for (size_t i = 0; i < prov_appx_.size(); ++i) {
+                const auto& p = prov_appx_[i];
+                if (search_buf_[0] != '\0' && !icontains(p.display_name, search_buf_) && !icontains(p.package_name, search_buf_)) continue;
+                ImGui::TableNextRow();
+                ImGui::PushID(static_cast<int>(i));
+
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(p.display_name.c_str());
+
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(kTextMuted, "%s", p.package_name.c_str());
+
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(kTextDim, "%s", p.version.empty() ? "-" : p.version.c_str());
+
+                ImGui::TableNextColumn();
+                bool disabled = is_running_feature_op_ || !is_admin_;
+                if (disabled) ImGui::BeginDisabled();
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kDanger.x, kDanger.y, kDanger.z, 0.16f));
+                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(kDanger.x, kDanger.y, kDanger.z, 0.65f));
+                ImGui::PushStyleColor(ImGuiCol_Text, kDanger);
+                if (ImGui::Button("Remove", ImVec2(74.0f, 0.0f))) {
+                    is_running_feature_op_ = true;
+                    feature_op_label_ = "Remove " + p.display_name;
+                    std::string pkg = p.package_name;
+                    feature_op_future_ = std::async(std::launch::async, [pkg]() {
+                        std::string err;
+                        bool ok = remove_provisioned_appx(pkg, err);
+                        return std::make_pair(ok, err);
+                    });
+                }
+                ImGui::PopStyleColor(3);
+                if (disabled) ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+    }
+
     ImGui::EndChild();
 }
 
@@ -2613,7 +2945,7 @@ void AppUI::draw_status_bar() {
         1.0f
     );
     ImGui::Dummy(ImVec2(0.0f, 3.0f));
-    ImGui::TextColored(kTextMuted, "Ctrl+F Search  -  Ctrl+Click Batch  -  Drag & Drop file  -  F5 Refresh");
+    ImGui::TextColored(kTextMuted, "Ctrl+F Search  -  Up/Down Nav  -  Space/Ctrl+A Batch  -  F5 Refresh");
 
     char right_buf[160]{};
     ImVec4 right_col = kTextMuted;
@@ -2990,7 +3322,7 @@ void AppUI::draw_about_modal() {
         );
 
         ImGui::Spacing();
-        ImGui::BulletText("Win32, Store (AppX), Steam, Epic & Portable app detection");
+        ImGui::BulletText("Win32, Store, Steam, Epic, GOG, Riot, Xbox, Scoop, Choco & Portable");
         ImGui::BulletText("Confidence-rated leftovers, Reboot Delete & .reg Undo");
         ImGui::BulletText("Hunter Mode, Drag & Drop, Process Killer & WinGet fallback");
         ImGui::BulletText("Startup Manager, Browser Extensions, Install Snapshots & CLI");

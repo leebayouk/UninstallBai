@@ -1,5 +1,6 @@
 #include "size_scanner.hpp"
 #include "logic.hpp"
+#include "settings.hpp"
 #include "win_utils.hpp"
 
 #include <Windows.h>
@@ -7,6 +8,8 @@
 #include <cctype>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace fs = std::filesystem;
@@ -191,6 +194,44 @@ uint64_t measure_dir_bytes(const std::wstring& root, const std::atomic<bool>& ca
     return total_bytes;
 }
 
+
+uint64_t get_dir_mtime(const std::wstring& dir) {
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (!GetFileAttributesExW(dir.c_str(), GetFileExInfoStandard, &fad)) return 0;
+    return (static_cast<uint64_t>(fad.ftLastWriteTime.dwHighDateTime) << 32) |
+           static_cast<uint64_t>(fad.ftLastWriteTime.dwLowDateTime);
+}
+
+std::wstring get_size_cache_path() {
+    return get_app_dir() + L"\\uninstallbai_size_cache.dat";
+}
+
+std::unordered_map<std::string, SizeCacheEntry> load_size_cache() {
+    std::unordered_map<std::string, SizeCacheEntry> map;
+    std::ifstream ifs{ fs::path(get_size_cache_path()) };
+    if (!ifs.is_open()) return map;
+    std::string line;
+    while (std::getline(ifs, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::string k;
+        SizeCacheEntry e;
+        if (parse_size_cache_line(line, k, e)) {
+            map[std::move(k)] = e;
+        }
+    }
+    return map;
+}
+
+void save_size_cache(const std::unordered_map<std::string, SizeCacheEntry>& map) {
+    std::ofstream ofs{ fs::path(get_size_cache_path()), std::ios::binary | std::ios::trunc };
+    if (!ofs.is_open()) return;
+    for (const auto& [k, e] : map) {
+        if (!k.empty() && e.size_kb > 0) {
+            ofs << format_size_cache_line(k, e) << "\n";
+        }
+    }
+}
+
 } // namespace
 
 SizeScanner::~SizeScanner() {
@@ -239,18 +280,43 @@ void SizeScanner::start(const std::vector<InstalledApp>& apps) {
 void SizeScanner::worker_loop(std::vector<Task> tasks) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 
+    auto disk_cache = load_size_cache();
+    bool cache_dirty = false;
+
     for (const auto& task : tasks) {
         if (cancel_.load(std::memory_order_acquire)) break;
+
+        std::string key = to_lower_ascii(wide_to_utf8(task.dir));
+        uint64_t mtime = get_dir_mtime(task.dir);
+        auto it = disk_cache.find(key);
+        if (mtime > 0 && it != disk_cache.end() && it->second.mtime == mtime && it->second.size_kb > 0) {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                queue_.push_back(SizeResult{ task.id, it->second.size_kb });
+            }
+            completed_.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
 
         uint64_t bytes = measure_dir_bytes(task.dir, cancel_);
         if (cancel_.load(std::memory_order_acquire)) break;
 
         uint64_t kb = (bytes > 0) ? std::max<uint64_t>(1ULL, (bytes + 512ULL) / 1024ULL) : 0ULL;
         if (kb > 0) {
-            std::lock_guard<std::mutex> lock(mutex_);
-            queue_.push_back(SizeResult{ task.id, kb });
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                queue_.push_back(SizeResult{ task.id, kb });
+            }
+            if (mtime > 0) {
+                disk_cache[key] = SizeCacheEntry{ mtime, kb };
+                cache_dirty = true;
+            }
         }
         completed_.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    if (cache_dirty && !cancel_.load(std::memory_order_acquire)) {
+        save_size_cache(disk_cache);
     }
 
     running_.store(false, std::memory_order_release);

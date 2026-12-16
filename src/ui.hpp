@@ -24,6 +24,7 @@ enum class WorkspaceTab {
     Startup,
     Extensions,
     Snapshots,
+    Features,
     JunkSweep,
     History
 };
@@ -57,6 +58,7 @@ private:
     void refresh_apps_async();
     void refresh_startup_async();
     void refresh_extensions_async();
+    void refresh_features_async();
     void refresh_history();
     void start_junk_scan();
     void start_winget_check();
@@ -80,6 +82,7 @@ private:
     void start_winget_upgrade(const InstalledApp& app);
     void start_batch_uninstall();
     void start_leftover_scan(const InstalledApp& app, bool include_uninstall_key);
+    void start_batch_leftover_scan(const std::vector<InstalledApp>& apps);
     void start_signature_check(const InstalledApp& app);
     void push_toast(const std::string& msg, const ImVec4& accent);
     int count_batch_selected() const;
@@ -98,6 +101,7 @@ private:
     void draw_startup_view(float bottom_reserve);
     void draw_extensions_view(float bottom_reserve);
     void draw_snapshots_view(float bottom_reserve);
+    void draw_features_view(float bottom_reserve);
     void draw_junk_view(float dt, float bottom_reserve);
     void draw_history_view(float bottom_reserve);
     void draw_status_bar();
@@ -127,6 +131,7 @@ private:
     std::string last_selected_id_;
     InstalledApp hunter_portable_app_;
     bool has_hunter_portable_ = false;
+    bool scroll_to_selected_ = false;
 
     char search_buf_[128]{};
     bool focus_search_ = false;
@@ -160,6 +165,18 @@ private:
     std::future<SystemSnapshot> snap_future_;
     bool is_capturing_snap_ = false;
     bool snap_is_compare_ = false;
+    RealtimeInstallTracer live_tracer_;
+
+    // Windows Optional Features & Provisioned AppX state
+    std::vector<WindowsFeatureInfo> win_features_;
+    std::vector<ProvisionedAppxInfo> prov_appx_;
+    std::future<FeaturesScanResult> features_future_;
+    bool is_scanning_features_ = false;
+    bool features_loaded_ = false;
+    int features_subtab_ = 0;
+    std::future<std::pair<bool, std::string>> feature_op_future_;
+    bool is_running_feature_op_ = false;
+    std::string feature_op_label_;
 
     // WinGet upgrades state
     std::future<WingetCheckResult> winget_future_;
@@ -198,6 +215,7 @@ private:
     HANDLE active_uninstall_proc_ = nullptr;
     InstalledApp active_uninstall_app_;
     std::deque<InstalledApp> batch_queue_;
+    std::vector<InstalledApp> batch_completed_apps_;
     bool batch_running_ = false;
 
     ScanProgress scan_progress_;

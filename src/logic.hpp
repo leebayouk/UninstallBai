@@ -420,4 +420,241 @@ inline std::string sanitize_filename(std::string_view s) {
     return out.empty() ? "backup" : out;
 }
 
+
+enum class InstallerKind {
+    Unknown,
+    MSI,
+    NSIS,
+    InnoSetup,
+    WiXBurn,
+    InstallShield,
+    Squirrel
+};
+
+struct WindowsFeatureInfo {
+    std::string name;
+    std::string state;
+    bool enabled = false;
+};
+
+struct ProvisionedAppxInfo {
+    std::string display_name;
+    std::string package_name;
+    std::string version;
+};
+
+struct SizeCacheEntry {
+    uint64_t mtime = 0;
+    uint64_t size_kb = 0;
+};
+
+inline InstallerKind detect_installer_kind(std::string_view uninstall_cmd, std::string_view binary_probe = {}) {
+    std::string cmd_low = to_lower_ascii(std::string(uninstall_cmd));
+    if (cmd_low.find("msiexec") != std::string::npos) {
+        return InstallerKind::MSI;
+    }
+    if (cmd_low.find("update.exe") != std::string::npos && cmd_low.find("--uninstall") != std::string::npos) {
+        return InstallerKind::Squirrel;
+    }
+    if (cmd_low.find("unins000.exe") != std::string::npos || cmd_low.find("unins001.exe") != std::string::npos) {
+        return InstallerKind::InnoSetup;
+    }
+    if (cmd_low.find("installshield") != std::string::npos || cmd_low.find("-runfromtemp") != std::string::npos) {
+        return InstallerKind::InstallShield;
+    }
+    if (cmd_low.find("package cache") != std::string::npos) {
+        return InstallerKind::WiXBurn;
+    }
+
+    if (!binary_probe.empty()) {
+        if (binary_probe.find("Inno Setup") != std::string_view::npos ||
+            binary_probe.find("JR.Inno.Setup") != std::string_view::npos) {
+            return InstallerKind::InnoSetup;
+        }
+        if (binary_probe.find("Nullsoft") != std::string_view::npos ||
+            binary_probe.find("NSIS") != std::string_view::npos) {
+            return InstallerKind::NSIS;
+        }
+        if (binary_probe.find("WiX Burn") != std::string_view::npos ||
+            binary_probe.find("WixStdBA") != std::string_view::npos ||
+            binary_probe.find(".wixburn") != std::string_view::npos) {
+            return InstallerKind::WiXBurn;
+        }
+        if (binary_probe.find("InstallShield") != std::string_view::npos) {
+            return InstallerKind::InstallShield;
+        }
+        if (binary_probe.find("Squirrel") != std::string_view::npos) {
+            return InstallerKind::Squirrel;
+        }
+    }
+
+    if (cmd_low.find("uninstall.exe") != std::string::npos || cmd_low.find("uninst.exe") != std::string::npos) {
+        return InstallerKind::NSIS;
+    }
+    return InstallerKind::Unknown;
+}
+
+inline std::string build_silent_uninstall_command(std::string cmd, InstallerKind kind) {
+    std::string lower = to_lower_ascii(cmd);
+    switch (kind) {
+        case InstallerKind::MSI:
+            cmd = normalize_msi_command(std::move(cmd), true);
+            lower = to_lower_ascii(cmd);
+            if (lower.find("/norestart") == std::string::npos && lower.find("-norestart") == std::string::npos) {
+                cmd += " /norestart";
+            }
+            return cmd;
+        case InstallerKind::InnoSetup:
+            if (lower.find("/verysilent") == std::string::npos && lower.find("/silent") == std::string::npos) {
+                cmd += " /VERYSILENT /SUPPRESSMSGBOXES /NORESTART";
+            }
+            return cmd;
+        case InstallerKind::NSIS:
+            if (lower.find(" /s") == std::string::npos && lower.find(" -s") == std::string::npos) {
+                cmd += " /S";
+            }
+            return cmd;
+        case InstallerKind::WiXBurn:
+            if (lower.find("/uninstall") == std::string::npos && lower.find("-uninstall") == std::string::npos) {
+                cmd += " /uninstall";
+            }
+            if (lower.find("/quiet") == std::string::npos && lower.find("/q") == std::string::npos) {
+                cmd += " /quiet /norestart";
+            }
+            return cmd;
+        case InstallerKind::InstallShield:
+            if (lower.find(" /s") == std::string::npos && lower.find(" -s") == std::string::npos) {
+                cmd += " /s /v\"/qn\"";
+            }
+            return cmd;
+        case InstallerKind::Squirrel:
+            if (lower.find(" -s") == std::string::npos && lower.find("--silent") == std::string::npos) {
+                cmd += " -s";
+            }
+            return cmd;
+        case InstallerKind::Unknown:
+            return cmd;
+    }
+    return cmd;
+}
+
+inline std::string build_winget_uninstall_args(std::string_view id_or_name, bool is_id, bool purge = true) {
+    std::string out = "uninstall ";
+    out += is_id ? "--id \"" : "--name \"";
+    out.append(id_or_name);
+    out += is_id ? "\" --exact" : "\"";
+    out += " --silent --force --accept-source-agreements";
+    if (purge) {
+        out += " --purge";
+    }
+    return out;
+}
+
+inline std::vector<WindowsFeatureInfo> parse_dism_features_output(std::string_view raw) {
+    std::vector<WindowsFeatureInfo> out;
+    std::istringstream iss{ std::string(raw) };
+    std::string line;
+    bool in_table = false;
+
+    while (std::getline(iss, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!in_table) {
+            if (line.rfind("----", 0) == 0 && line.find('|') != std::string::npos) {
+                in_table = true;
+            }
+            continue;
+        }
+        size_t pipe = line.find('|');
+        if (pipe == std::string::npos) continue;
+        std::string name = trim_copy(std::string_view(line).substr(0, pipe));
+        std::string state = trim_copy(std::string_view(line).substr(pipe + 1));
+        if (name.empty() || state.empty()) continue;
+
+        WindowsFeatureInfo info;
+        info.name = std::move(name);
+        info.state = state;
+        std::string st_low = to_lower_ascii(state);
+        info.enabled = (st_low == "enabled" || st_low == "enable pending");
+        out.push_back(std::move(info));
+    }
+    return out;
+}
+
+inline std::vector<ProvisionedAppxInfo> parse_provisioned_appx_output(std::string_view raw) {
+    std::vector<ProvisionedAppxInfo> out;
+    std::istringstream iss{ std::string(raw) };
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        size_t t1 = line.find('\t');
+        if (t1 == std::string::npos) continue;
+        size_t t2 = line.find('\t', t1 + 1);
+        ProvisionedAppxInfo info;
+        info.display_name = trim_copy(std::string_view(line).substr(0, t1));
+        if (t2 == std::string::npos) {
+            info.package_name = trim_copy(std::string_view(line).substr(t1 + 1));
+        } else {
+            info.package_name = trim_copy(std::string_view(line).substr(t1 + 1, t2 - t1 - 1));
+            info.version = trim_copy(std::string_view(line).substr(t2 + 1));
+        }
+        if (!info.package_name.empty()) {
+            if (info.display_name.empty()) info.display_name = info.package_name;
+            out.push_back(std::move(info));
+        }
+    }
+    return out;
+}
+
+inline std::string parse_xml_attr(std::string_view xml, std::string_view attr_name) {
+    std::string pat(attr_name);
+    pat += "=\"";
+    size_t pos = xml.find(pat);
+    if (pos == std::string_view::npos) return {};
+    pos += pat.size();
+    size_t end = xml.find('"', pos);
+    if (end == std::string_view::npos) return {};
+    return std::string(xml.substr(pos, end - pos));
+}
+
+inline std::string parse_xml_tag_value(std::string_view xml, std::string_view tag_name) {
+    std::string open = "<" + std::string(tag_name) + ">";
+    std::string close = "</" + std::string(tag_name) + ">";
+    size_t p1 = xml.find(open);
+    if (p1 == std::string_view::npos) return {};
+    p1 += open.size();
+    size_t p2 = xml.find(close, p1);
+    if (p2 == std::string_view::npos) return {};
+    return trim_copy(xml.substr(p1, p2 - p1));
+}
+
+inline bool parse_size_cache_line(std::string_view line, std::string& out_key, SizeCacheEntry& out_entry) {
+    size_t t1 = line.find('\t');
+    if (t1 == std::string_view::npos || t1 == 0) return false;
+    size_t t2 = line.find('\t', t1 + 1);
+    if (t2 == std::string_view::npos || t2 <= t1 + 1) return false;
+    out_key = std::string(line.substr(0, t1));
+    std::string m_str(line.substr(t1 + 1, t2 - t1 - 1));
+    std::string s_str(line.substr(t2 + 1));
+    if (m_str.empty() || s_str.empty()) return false;
+    out_entry.mtime = std::strtoull(m_str.c_str(), nullptr, 10);
+    out_entry.size_kb = std::strtoull(s_str.c_str(), nullptr, 10);
+    return out_entry.size_kb > 0;
+}
+
+inline std::string format_size_cache_line(std::string_view key, const SizeCacheEntry& entry) {
+    return std::string(key) + "\t" + std::to_string(entry.mtime) + "\t" + std::to_string(entry.size_kb);
+}
+
+inline std::string fnv1a_64_hex(std::string_view s) {
+    uint64_t h = 14695981039346656037ULL;
+    for (unsigned char c : s) {
+        h ^= static_cast<uint64_t>(c);
+        h *= 1099511628211ULL;
+    }
+    char buf[17];
+    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(h));
+    return buf;
+}
+
 } // namespace ub

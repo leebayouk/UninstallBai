@@ -403,6 +403,38 @@ std::vector<LeftoverItem> scan_leftovers(
     return results;
 }
 
+
+std::vector<LeftoverItem> scan_leftovers_batch(
+    const std::vector<InstalledApp>& apps,
+    ScanProgress& progress
+) {
+    progress.fraction.store(0.02f);
+    progress.found_count.store(0);
+    std::vector<LeftoverItem> combined;
+    std::unordered_set<std::string> seen;
+
+    if (apps.empty()) {
+        progress.fraction.store(1.0f);
+        return combined;
+    }
+
+    for (size_t i = 0; i < apps.size() && !progress.cancel.load(); ++i) {
+        if (apps[i].hive == RegHive::StoreAppX) continue;
+        ScanProgress sub;
+        auto items = scan_leftovers(apps[i], false, sub);
+        for (auto& it : items) {
+            std::string key = std::to_string(static_cast<int>(it.kind)) + "|" + to_lower_ascii(it.path);
+            if (seen.insert(key).second) {
+                combined.push_back(std::move(it));
+                progress.found_count.fetch_add(1);
+            }
+        }
+        progress.fraction.store(static_cast<float>(i + 1) / static_cast<float>(apps.size()));
+    }
+    progress.fraction.store(1.0f);
+    return combined;
+}
+
 CleanReport delete_leftovers(const std::vector<LeftoverItem>& items, bool use_recycle_bin) {
     CleanReport report;
 

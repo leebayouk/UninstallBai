@@ -150,6 +150,64 @@ void test_additional_edge_cases() {
     EXPECT(ub::parse_winget_upgrade_output("No applicable upgrade found.\n").empty());
 }
 
+
+void test_v130_installer_and_parsers() {
+    EXPECT(ub::detect_installer_kind("MsiExec.exe /I{1234}") == ub::InstallerKind::MSI);
+    EXPECT(ub::detect_installer_kind("\"C:\\App\\unins000.exe\"") == ub::InstallerKind::InnoSetup);
+    EXPECT(ub::detect_installer_kind("\"C:\\Users\\Me\\AppData\\Local\\Discord\\Update.exe\" --uninstall") == ub::InstallerKind::Squirrel);
+    EXPECT(ub::detect_installer_kind("C:\\ProgramData\\Package Cache\\{abc}\\setup.exe") == ub::InstallerKind::WiXBurn);
+    EXPECT(ub::detect_installer_kind("C:\\App\\setup.exe", "...Nullsoft Install System...") == ub::InstallerKind::NSIS);
+    EXPECT(ub::detect_installer_kind("C:\\App\\setup.exe", "...InstallShield...") == ub::InstallerKind::InstallShield);
+
+    EXPECT(ub::build_silent_uninstall_command("MsiExec.exe /I{1234}", ub::InstallerKind::MSI) == "MsiExec.exe /X{1234} /qn /norestart");
+    EXPECT(ub::build_silent_uninstall_command("unins000.exe", ub::InstallerKind::InnoSetup) == "unins000.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART");
+    EXPECT(ub::build_silent_uninstall_command("uninstall.exe", ub::InstallerKind::NSIS) == "uninstall.exe /S");
+    EXPECT(ub::build_silent_uninstall_command("setup.exe", ub::InstallerKind::WiXBurn) == "setup.exe /uninstall /quiet /norestart");
+    EXPECT(ub::build_silent_uninstall_command("Update.exe --uninstall", ub::InstallerKind::Squirrel) == "Update.exe --uninstall -s");
+
+    EXPECT(ub::build_winget_uninstall_args("Microsoft.VSCode", true, true) ==
+           "uninstall --id \"Microsoft.VSCode\" --exact --silent --force --accept-source-agreements --purge");
+    EXPECT(ub::build_winget_uninstall_args("Discord", false, false) ==
+           "uninstall --name \"Discord\" --silent --force --accept-source-agreements");
+
+    const std::string dism_sample =
+        "Feature Name | State\n"
+        "-------------------------------------------- | ----------------\n"
+        "Microsoft-Windows-Subsystem-Linux            | Enabled\n"
+        "TelnetClient                                 | Disabled\n"
+        "VirtualMachinePlatform                       | Enable Pending\n";
+    auto feats = ub::parse_dism_features_output(dism_sample);
+    EXPECT(feats.size() == 3);
+    if (feats.size() == 3) {
+        EXPECT(feats[0].name == "Microsoft-Windows-Subsystem-Linux" && feats[0].enabled);
+        EXPECT(feats[1].name == "TelnetClient" && !feats[1].enabled);
+        EXPECT(feats[2].name == "VirtualMachinePlatform" && feats[2].enabled);
+    }
+
+    const std::string appx_sample =
+        "Microsoft.BingNews\tMicrosoft.BingNews_4.2.27001.0_neutral_~_8wekyb3d8bbwe\t4.2.27001.0\n"
+        "Microsoft.XboxApp\tMicrosoft.XboxApp_48.89.25001.0_neutral_~_8wekyb3d8bbwe\t4.8.25001.0\n";
+    auto appx = ub::parse_provisioned_appx_output(appx_sample);
+    EXPECT(appx.size() == 2);
+    if (appx.size() == 2) {
+        EXPECT(appx[0].display_name == "Microsoft.BingNews");
+        EXPECT(appx[1].version == "4.8.25001.0");
+    }
+
+    const std::string game_xml = "<Game><ShellVisuals DefaultDisplayName=\"Halo Infinite\" PublisherDisplayName=\"Xbox Game Studios\"/></Game>";
+    EXPECT(ub::parse_xml_attr(game_xml, "DefaultDisplayName") == "Halo Infinite");
+    EXPECT(ub::parse_xml_tag_value("<package><metadata><version>2.4.1</version></metadata></package>", "version") == "2.4.1");
+
+    ub::SizeCacheEntry e{ 133700000000000000ULL, 512000ULL };
+    std::string line = ub::format_size_cache_line("c:\\program files\\demo", e);
+    std::string key_out;
+    ub::SizeCacheEntry e_out;
+    EXPECT(ub::parse_size_cache_line(line, key_out, e_out));
+    EXPECT(key_out == "c:\\program files\\demo" && e_out.mtime == e.mtime && e_out.size_kb == e.size_kb);
+    EXPECT(ub::fnv1a_64_hex("AppA").size() == 16);
+    EXPECT(ub::fnv1a_64_hex("AppA") != ub::fnv1a_64_hex("AppB"));
+}
+
 } // namespace
 
 int main() {
@@ -162,6 +220,7 @@ int main() {
     test_winget_parser();
     test_misc_helpers();
     test_additional_edge_cases();
+    test_v130_installer_and_parsers();
 
     std::cout << "UninstallBaiLogicTests: " << g_passed << " passed, " << g_failed << " failed.\n";
     return g_failed == 0 ? 0 : 1;

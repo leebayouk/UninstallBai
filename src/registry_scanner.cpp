@@ -321,6 +321,238 @@ void enumerate_steam_and_epic_games(std::vector<InstalledApp>& out, std::unorder
             out.push_back(std::move(app));
         }
     }
+
+    // 3. GOG Galaxy games (HKLM WOW6432Node & 64-bit)
+    const REGSAM gog_views[2] = { KEY_WOW64_32KEY, KEY_WOW64_64KEY };
+    for (REGSAM view : gog_views) {
+        HKEY raw_gog = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\GOG.com\\Games", 0, KEY_READ | view, &raw_gog) != ERROR_SUCCESS) continue;
+        ScopedRegKey gog_root(raw_gog);
+
+        DWORD count = 0, max_len = 0;
+        if (RegQueryInfoKeyW(gog_root.handle, nullptr, nullptr, nullptr, &count, &max_len,
+                             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) continue;
+        if (count > 2048) count = 2048;
+        std::wstring buf(max_len + 2, L'\0');
+        for (DWORD i = 0; i < count; ++i) {
+            DWORD len = static_cast<DWORD>(buf.size());
+            if (RegEnumKeyExW(gog_root.handle, i, buf.data(), &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) continue;
+            std::wstring sub(buf.data(), len);
+            HKEY raw_g = nullptr;
+            if (RegOpenKeyExW(gog_root.handle, sub.c_str(), 0, KEY_READ | view, &raw_g) != ERROR_SUCCESS) continue;
+            ScopedRegKey g_key(raw_g);
+
+            std::string name = wide_to_utf8(read_reg_string(g_key.handle, L"gameName"));
+            std::string loc = normalize_install_path(wide_to_utf8(read_reg_string(g_key.handle, L"path")));
+            if (name.empty()) continue;
+            if (known_names.contains(to_lower_ascii(name)) || (!loc.empty() && known_dirs.contains(to_lower_ascii(loc)))) continue;
+
+            InstalledApp app;
+            app.hive = RegHive::GameLauncher;
+            app.reg_subkey = "GOG\\" + wide_to_utf8(sub);
+            app.id = "GAME\\GOG\\" + wide_to_utf8(sub);
+            if (!seen_keys.insert(app.id).second) continue;
+
+            app.name = name;
+            app.publisher = "GOG Galaxy";
+            app.version = wide_to_utf8(read_reg_string(g_key.handle, L"ver"));
+            app.install_location = loc;
+            app.display_icon = wide_to_utf8(read_reg_string(g_key.handle, L"exe"));
+            app.uninstall_string = wide_to_utf8(read_reg_string(g_key.handle, L"uninstallCommand"));
+            if (!loc.empty()) {
+                app.is_orphan = (GetFileAttributesW(utf8_to_wide(loc).c_str()) == INVALID_FILE_ATTRIBUTES);
+            }
+            known_names.insert(to_lower_ascii(app.name));
+            if (!loc.empty()) known_dirs.insert(to_lower_ascii(loc));
+            out.push_back(std::move(app));
+        }
+    }
+
+    // 4. Riot Games (ProgramData\Riot Games\RiotClientInstalls.json + Metadata)
+    {
+        fs::path riot_root = prog_data.empty()
+            ? fs::path(L"C:\\ProgramData\\Riot Games")
+            : (fs::path(prog_data) / L"Riot Games");
+        fs::path installs_json = riot_root / L"RiotClientInstalls.json";
+        std::string riot_client_exe;
+        if (fs::exists(installs_json, ec)) {
+            std::ifstream ifs{ installs_json, std::ios::binary };
+            if (ifs.is_open()) {
+                std::string json((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                riot_client_exe = extract_json_string(json, "rc_live");
+                if (riot_client_exe.empty()) riot_client_exe = extract_json_string(json, "rc_default");
+            }
+        }
+        fs::path riot_meta = riot_root / L"Metadata";
+        if (fs::exists(riot_meta, ec) && fs::is_directory(riot_meta, ec)) {
+            for (const auto& entry : fs::directory_iterator(riot_meta, fs::directory_options::skip_permission_denied, ec)) {
+                if (!entry.is_directory(ec)) continue;
+                std::string folder = wide_to_utf8(entry.path().filename().wstring());
+                if (to_lower_ascii(folder).find("riot_client") != std::string::npos) continue;
+
+                std::string prod_id = folder;
+                size_t dot = prod_id.find('.');
+                if (dot != std::string::npos) prod_id = prod_id.substr(0, dot);
+                if (prod_id.empty()) continue;
+
+                std::string display_name = prod_id;
+                std::string low_p = to_lower_ascii(prod_id);
+                if (low_p == "valorant") display_name = "VALORANT";
+                else if (low_p == "league_of_legends") display_name = "League of Legends";
+                else if (low_p == "bacon") display_name = "Legends of Runeterra";
+                else if (low_p == "lion") display_name = "2XKO";
+                else display_name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(display_name[0])));
+
+                if (known_names.contains(to_lower_ascii(display_name))) continue;
+
+                InstalledApp app;
+                app.hive = RegHive::GameLauncher;
+                app.reg_subkey = "Riot\\" + folder;
+                app.id = "GAME\\Riot\\" + to_lower_ascii(folder);
+                if (!seen_keys.insert(app.id).second) continue;
+
+                app.name = display_name;
+                app.publisher = "Riot Games";
+                app.display_icon = riot_client_exe;
+                if (!riot_client_exe.empty()) {
+                    app.uninstall_string = "\"" + riot_client_exe + "\" --uninstall-product=" + prod_id + " --uninstall-patchline=live";
+                }
+                known_names.insert(to_lower_ascii(app.name));
+                out.push_back(std::move(app));
+            }
+        }
+    }
+
+    // 5. Xbox / PC Game Pass (X:\XboxGames\*\Content\MicrosoftGame.config)
+    {
+        DWORD drive_mask = GetLogicalDrives();
+        for (int d = 0; d < 26; ++d) {
+            if (!(drive_mask & (1u << d))) continue;
+            wchar_t root_drv[4] = { static_cast<wchar_t>(L'A' + d), L':', L'\\', L'\0' };
+            if (GetDriveTypeW(root_drv) != DRIVE_FIXED) continue;
+
+            fs::path xbox_dir = fs::path(root_drv) / L"XboxGames";
+            if (!fs::exists(xbox_dir, ec) || !fs::is_directory(xbox_dir, ec)) continue;
+
+            for (const auto& entry : fs::directory_iterator(xbox_dir, fs::directory_options::skip_permission_denied, ec)) {
+                if (!entry.is_directory(ec)) continue;
+                fs::path cfg = entry.path() / L"Content" / L"MicrosoftGame.config";
+                if (!fs::exists(cfg, ec)) continue;
+
+                std::string name = wide_to_utf8(entry.path().filename().wstring());
+                std::string publisher = "Xbox / PC Game Pass";
+                std::string version;
+                std::ifstream ifs{ cfg, std::ios::binary };
+                if (ifs.is_open()) {
+                    std::string xml((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                    std::string dn = parse_xml_attr(xml, "DefaultDisplayName");
+                    std::string pn = parse_xml_attr(xml, "PublisherDisplayName");
+                    std::string ver = parse_xml_attr(xml, "Version");
+                    if (!dn.empty()) name = dn;
+                    if (!pn.empty()) publisher = pn;
+                    if (!ver.empty()) version = ver;
+                }
+
+                std::string loc = normalize_install_path(wide_to_utf8(entry.path().wstring()));
+                if (known_names.contains(to_lower_ascii(name)) || known_dirs.contains(to_lower_ascii(loc))) continue;
+
+                InstalledApp app;
+                app.hive = RegHive::GameLauncher;
+                app.reg_subkey = "Xbox\\" + name;
+                app.id = "GAME\\Xbox\\" + to_lower_ascii(loc);
+                if (!seen_keys.insert(app.id).second) continue;
+
+                app.name = name;
+                app.publisher = publisher;
+                app.version = version;
+                app.install_location = loc;
+                known_names.insert(to_lower_ascii(app.name));
+                known_dirs.insert(to_lower_ascii(loc));
+                out.push_back(std::move(app));
+            }
+        }
+    }
+}
+
+void enumerate_package_managers(std::vector<InstalledApp>& out, std::unordered_set<std::string>& seen_keys) {
+    std::error_code ec;
+
+    // 1. Scoop (%USERPROFILE%\scoop\apps and C:\ProgramData\scoop\apps)
+    std::vector<fs::path> scoop_roots;
+    std::wstring profile = get_known_folder_w(FOLDERID_Profile);
+    if (!profile.empty()) scoop_roots.push_back(fs::path(profile) / L"scoop" / L"apps");
+    std::wstring prog_data = get_known_folder_w(FOLDERID_ProgramData);
+    if (!prog_data.empty()) scoop_roots.push_back(fs::path(prog_data) / L"scoop" / L"apps");
+
+    for (const auto& sroot : scoop_roots) {
+        if (!fs::exists(sroot, ec) || !fs::is_directory(sroot, ec)) continue;
+        for (const auto& entry : fs::directory_iterator(sroot, fs::directory_options::skip_permission_denied, ec)) {
+            if (!entry.is_directory(ec)) continue;
+            std::string pkg = wide_to_utf8(entry.path().filename().wstring());
+            if (pkg.empty() || to_lower_ascii(pkg) == "scoop") continue;
+
+            std::string id = "PKGMGR\\Scoop\\" + to_lower_ascii(pkg);
+            if (!seen_keys.insert(id).second) continue;
+
+            InstalledApp app;
+            app.hive = RegHive::PackageManager;
+            app.reg_subkey = "Scoop\\" + pkg;
+            app.id = std::move(id);
+            app.name = pkg;
+            app.publisher = "Scoop";
+            app.install_location = normalize_install_path(wide_to_utf8(entry.path().wstring()));
+            app.uninstall_string = "scoop uninstall " + pkg;
+            app.quiet_uninstall_string = app.uninstall_string;
+
+            fs::path manifest = entry.path() / L"current" / L"manifest.json";
+            if (fs::exists(manifest, ec)) {
+                std::ifstream ifs{ manifest, std::ios::binary };
+                if (ifs.is_open()) {
+                    std::string json((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                    app.version = extract_json_string(json, "version");
+                }
+            }
+            out.push_back(std::move(app));
+        }
+    }
+
+    // 2. Chocolatey (%ProgramData%\chocolatey\lib)
+    fs::path choco_lib = prog_data.empty()
+        ? fs::path(L"C:\\ProgramData\\chocolatey\\lib")
+        : (fs::path(prog_data) / L"chocolatey" / L"lib");
+    if (fs::exists(choco_lib, ec) && fs::is_directory(choco_lib, ec)) {
+        for (const auto& entry : fs::directory_iterator(choco_lib, fs::directory_options::skip_permission_denied, ec)) {
+            if (!entry.is_directory(ec)) continue;
+            std::string pkg = wide_to_utf8(entry.path().filename().wstring());
+            if (pkg.empty() || to_lower_ascii(pkg) == "chocolatey") continue;
+
+            std::string id = "PKGMGR\\Chocolatey\\" + to_lower_ascii(pkg);
+            if (!seen_keys.insert(id).second) continue;
+
+            InstalledApp app;
+            app.hive = RegHive::PackageManager;
+            app.reg_subkey = "Chocolatey\\" + pkg;
+            app.id = std::move(id);
+            app.name = pkg;
+            app.publisher = "Chocolatey";
+            app.install_location = normalize_install_path(wide_to_utf8(entry.path().wstring()));
+            app.uninstall_string = "choco uninstall " + pkg + " -y";
+            app.quiet_uninstall_string = app.uninstall_string;
+
+            fs::path nuspec = entry.path() / (utf8_to_wide(pkg) + L".nuspec");
+            if (fs::exists(nuspec, ec)) {
+                std::ifstream ifs{ nuspec, std::ios::binary };
+                if (ifs.is_open()) {
+                    std::string xml((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                    std::string ver = parse_xml_tag_value(xml, "version");
+                    std::string title = parse_xml_tag_value(xml, "title");
+                    if (!ver.empty()) app.version = ver;
+                    if (!title.empty()) app.name = title;
+                }
+            }
+            out.push_back(std::move(app));
+        }
+    }
 }
 
 void enumerate_portable_apps(
@@ -431,6 +663,7 @@ std::vector<InstalledApp> scan_installed_apps(const std::vector<std::string>& cu
     enumerate_hive(HKEY_CURRENT_USER,  kUninstallPath, 0,               RegHive::HKCU,    apps, seen);
     enumerate_store_apps(apps, seen);
     enumerate_steam_and_epic_games(apps, seen);
+    enumerate_package_managers(apps, seen);
     enumerate_portable_apps(custom_portable_dirs, apps, seen);
 
     for (auto& a : apps) {
@@ -480,21 +713,38 @@ bool launch_uninstaller(const InstalledApp& app, bool quiet, HANDLE* out_process
         return reinterpret_cast<intptr_t>(res) > 32;
     }
 
-    cmd_utf8 = normalize_msi_command(cmd_utf8, quiet);
+    if (app.hive == RegHive::PackageManager) {
+        std::wstring cmd = L"cmd.exe /c " + utf8_to_wide(cmd_utf8);
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            return false;
+        }
+        CloseHandle(pi.hThread);
+        if (out_process) *out_process = pi.hProcess;
+        else CloseHandle(pi.hProcess);
+        return true;
+    }
+
     if (quiet && app.quiet_uninstall_string.empty()) {
-        std::string lower_cmd = to_lower_ascii(cmd_utf8);
-        if (lower_cmd.find("unins000.exe") != std::string::npos || lower_cmd.find("unins001.exe") != std::string::npos) {
-            if (lower_cmd.find("/verysilent") == std::string::npos && lower_cmd.find("/silent") == std::string::npos) {
-                cmd_utf8 += " /VERYSILENT /NORESTART";
-            }
-        } else if (lower_cmd.find("msiexec") == std::string::npos &&
-                   lower_cmd.find(" /s") == std::string::npos &&
-                   lower_cmd.find(" -s") == std::string::npos &&
-                   lower_cmd.find("/quiet") == std::string::npos) {
-            if (lower_cmd.find("uninstall.exe") != std::string::npos || lower_cmd.find("uninst.exe") != std::string::npos) {
-                cmd_utf8 += " /S";
+        std::string probe;
+        std::wstring exe_probe, args_unused;
+        split_command_line(utf8_to_wide(cmd_utf8), exe_probe, args_unused);
+        if (!exe_probe.empty()) {
+            std::ifstream pfs{ fs::path(exe_probe), std::ios::binary };
+            if (pfs.is_open()) {
+                probe.resize(65536, '\0');
+                pfs.read(probe.data(), static_cast<std::streamsize>(probe.size()));
+                probe.resize(static_cast<size_t>(pfs.gcount()));
             }
         }
+        InstallerKind kind = detect_installer_kind(cmd_utf8, probe);
+        cmd_utf8 = build_silent_uninstall_command(cmd_utf8, kind);
+    } else {
+        cmd_utf8 = normalize_msi_command(cmd_utf8, quiet);
     }
 
     std::wstring cmd = utf8_to_wide(cmd_utf8);

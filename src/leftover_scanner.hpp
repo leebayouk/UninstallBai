@@ -18,6 +18,11 @@ std::vector<LeftoverItem> scan_leftovers(
     ScanProgress& progress
 );
 
+std::vector<LeftoverItem> scan_leftovers_batch(
+    const std::vector<InstalledApp>& apps,
+    ScanProgress& progress
+);
+
 CleanReport delete_leftovers(
     const std::vector<LeftoverItem>& items,
     bool use_recycle_bin

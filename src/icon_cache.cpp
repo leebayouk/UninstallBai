@@ -1,10 +1,14 @@
 #include "icon_cache.hpp"
+#include "logic.hpp"
+#include "settings.hpp"
 #include "win_utils.hpp"
 #include "resource.hpp"
 
 #include <shellapi.h>
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 namespace ub {
@@ -72,6 +76,10 @@ void IconCache::init(ID3D11Device* device, HINSTANCE instance) {
     device_ = device;
     if (!device_) return;
 
+    disk_cache_dir_ = get_app_dir() + L"\\uninstallbai_icon_cache";
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(disk_cache_dir_), ec);
+
     HICON h_brand = static_cast<HICON>(LoadImageW(
         instance, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, 64, 64, LR_DEFAULTCOLOR
     ));
@@ -124,10 +132,17 @@ ImTextureID IconCache::get_app_icon(const InstalledApp& app) {
     ++loads_this_frame_;
 
     ComPtr<ID3D11ShaderResourceView> srv;
-    HICON hicon = extract_hicon_for_app(app);
-    if (hicon) {
-        srv = create_srv_from_hicon(hicon);
-        DestroyIcon(hicon);
+    std::wstring cache_file;
+    if (!disk_cache_dir_.empty()) {
+        cache_file = disk_cache_dir_ + L"\\" + utf8_to_wide(fnv1a_64_hex(app.id)) + L".bgra";
+        srv = load_srv_from_disk_cache(cache_file);
+    }
+    if (!srv) {
+        HICON hicon = extract_hicon_for_app(app);
+        if (hicon) {
+            srv = create_srv_from_hicon(hicon, cache_file.empty() ? nullptr : &cache_file);
+            DestroyIcon(hicon);
+        }
     }
 
     cache_[app.id] = srv;
@@ -171,7 +186,54 @@ HICON IconCache::extract_hicon_for_app(const InstalledApp& app) {
     return nullptr;
 }
 
-ComPtr<ID3D11ShaderResourceView> IconCache::create_srv_from_hicon(HICON hicon) {
+ComPtr<ID3D11ShaderResourceView> IconCache::create_srv_from_bgra(const uint8_t* pixels, int w, int h) {
+    if (!device_ || !pixels || w <= 0 || h <= 0 || w > 256 || h > 256) return nullptr;
+
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = static_cast<UINT>(w);
+    td.Height = static_cast<UINT>(h);
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_IMMUTABLE;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    D3D11_SUBRESOURCE_DATA init{};
+    init.pSysMem = pixels;
+    init.SysMemPitch = static_cast<UINT>(w * 4);
+
+    ComPtr<ID3D11Texture2D> tex;
+    if (FAILED(device_->CreateTexture2D(&td, &init, &tex))) return nullptr;
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc{};
+    srv_desc.Format = td.Format;
+    srv_desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    srv_desc.Texture2D.MipLevels = 1;
+
+    ComPtr<ID3D11ShaderResourceView> srv;
+    if (FAILED(device_->CreateShaderResourceView(tex.Get(), &srv_desc, &srv))) return nullptr;
+    return srv;
+}
+
+ComPtr<ID3D11ShaderResourceView> IconCache::load_srv_from_disk_cache(const std::wstring& path) {
+    std::ifstream ifs{ std::filesystem::path(path), std::ios::binary };
+    if (!ifs.is_open()) return nullptr;
+
+    uint32_t hdr[3]{};
+    ifs.read(reinterpret_cast<char*>(hdr), sizeof(hdr));
+    if (!ifs.good() || hdr[0] != 0x55424943u) return nullptr;
+    int w = static_cast<int>(hdr[1]);
+    int h = static_cast<int>(hdr[2]);
+    if (w <= 0 || h <= 0 || w > 256 || h > 256) return nullptr;
+
+    std::vector<uint8_t> pixels(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+    ifs.read(reinterpret_cast<char*>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+    if (!ifs.good()) return nullptr;
+    return create_srv_from_bgra(pixels.data(), w, h);
+}
+
+ComPtr<ID3D11ShaderResourceView> IconCache::create_srv_from_hicon(HICON hicon, const std::wstring* save_cache_path) {
     if (!device_ || !hicon) return nullptr;
 
     ICONINFO ii{};
@@ -200,7 +262,7 @@ ComPtr<ID3D11ShaderResourceView> IconCache::create_srv_from_hicon(HICON hicon) {
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bmi.bmiHeader.biWidth = w;
-    bmi.bmiHeader.biHeight = -h; // top-down
+    bmi.bmiHeader.biHeight = -h;
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
@@ -215,7 +277,6 @@ ComPtr<ID3D11ShaderResourceView> IconCache::create_srv_from_hicon(HICON hicon) {
         return nullptr;
     }
 
-    // Legacy non-32-bit icons have zero alpha; reconstruct alpha from hbmMask
     bool has_alpha = false;
     for (size_t i = 3; i < pixels.size(); i += 4) {
         if (pixels[i] != 0) {
@@ -239,35 +300,16 @@ ComPtr<ID3D11ShaderResourceView> IconCache::create_srv_from_hicon(HICON hicon) {
     ReleaseDC(nullptr, hdc);
     cleanup_bitmaps();
 
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = static_cast<UINT>(w);
-    td.Height = static_cast<UINT>(h);
-    td.MipLevels = 1;
-    td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_IMMUTABLE;
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-
-    D3D11_SUBRESOURCE_DATA init{};
-    init.pSysMem = pixels.data();
-    init.SysMemPitch = static_cast<UINT>(w * 4);
-
-    ComPtr<ID3D11Texture2D> tex;
-    if (FAILED(device_->CreateTexture2D(&td, &init, &tex))) {
-        return nullptr;
+    if (save_cache_path && !save_cache_path->empty()) {
+        std::ofstream ofs{ std::filesystem::path(*save_cache_path), std::ios::binary | std::ios::trunc };
+        if (ofs.is_open()) {
+            uint32_t hdr[3] = { 0x55424943u, static_cast<uint32_t>(w), static_cast<uint32_t>(h) };
+            ofs.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+            ofs.write(reinterpret_cast<const char*>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+        }
     }
 
-    D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc{};
-    srv_desc.Format = td.Format;
-    srv_desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-    srv_desc.Texture2D.MipLevels = 1;
-
-    ComPtr<ID3D11ShaderResourceView> srv;
-    if (FAILED(device_->CreateShaderResourceView(tex.Get(), &srv_desc, &srv))) {
-        return nullptr;
-    }
-    return srv;
+    return create_srv_from_bgra(pixels.data(), w, h);
 }
 
 } // namespace ub

@@ -15,6 +15,7 @@ enum class RegHive {
     HKCU,
     StoreAppX,
     GameLauncher,
+    PackageManager,
     Portable
 };
 
@@ -48,8 +49,9 @@ struct InstalledApp {
             case RegHive::HKLM_32:      return "32-bit";
             case RegHive::HKCU:         return "User";
             case RegHive::StoreAppX:    return "Store";
-            case RegHive::GameLauncher: return "Game";
-            case RegHive::Portable:     return "Portable";
+            case RegHive::GameLauncher:   return "Game";
+            case RegHive::PackageManager: return "PkgMgr";
+            case RegHive::Portable:       return "Portable";
         }
         return "Unknown";
     }
@@ -66,6 +68,8 @@ struct InstalledApp {
                 return "AppX: " + appx_package_full_name;
             case RegHive::GameLauncher:
                 return "Launcher: " + reg_subkey;
+            case RegHive::PackageManager:
+                return "Package: " + reg_subkey;
             case RegHive::Portable:
                 return "Portable: " + install_location;
         }
@@ -102,6 +106,7 @@ enum class AppFilter {
     All,
     Games,
     Store,
+    PkgMgr,
     Portable,
     Large,
     Orphans,

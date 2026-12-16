@@ -432,12 +432,10 @@ WingetCheckResult check_winget_updates() {
 }
 
 bool launch_winget_uninstall(const InstalledApp& app, HANDLE* out_process) {
-    std::wstring cmd;
-    if (!app.winget_id.empty()) {
-        cmd = L"winget.exe uninstall --id \"" + utf8_to_wide(app.winget_id) + L"\" --exact --silent --force --accept-source-agreements";
-    } else {
-        cmd = L"winget.exe uninstall --name \"" + utf8_to_wide(app.name) + L"\" --silent --force --accept-source-agreements";
-    }
+    const bool has_id = !app.winget_id.empty();
+    const std::string& target = has_id ? app.winget_id : app.name;
+    if (target.empty()) return false;
+    std::wstring cmd = L"winget.exe " + utf8_to_wide(build_winget_uninstall_args(target, has_id, true));
 
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -582,6 +580,289 @@ bool try_run_cli(int& out_exit_code) {
 
     out_exit_code = 0;
     return true;
+}
+
+
+FeaturesScanResult scan_windows_features_and_appx() {
+    FeaturesScanResult res;
+    std::string dism_out;
+    if (run_command_capture_stdout(L"dism.exe /Online /Get-Features /Format:Table", dism_out, 30000)) {
+        res.features = parse_dism_features_output(dism_out);
+        if (res.features.empty() && icontains(dism_out, "elevated")) {
+            res.error = "Run UninstallBai as Admin to query Windows Optional Features.";
+        }
+    } else {
+        res.error = "DISM failed (Admin privileges required).";
+    }
+
+    std::string ps_out;
+    std::wstring ps_cmd =
+        L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \""
+        L"Get-AppxProvisionedPackage -Online | ForEach-Object { "
+        L"$_.DisplayName + [char]9 + $_.PackageName + [char]9 + $_.Version }\"";
+    if (run_command_capture_stdout(ps_cmd, ps_out, 25000)) {
+        res.provisioned_appx = parse_provisioned_appx_output(ps_out);
+    }
+    return res;
+}
+
+bool set_windows_feature_enabled(const std::string& feature_name, bool enable, std::string& out_error) {
+    if (feature_name.empty()) return false;
+    std::wstring cmd = enable
+        ? (L"dism.exe /Online /Enable-Feature /FeatureName:" + utf8_to_wide(feature_name) + L" /All /NoRestart")
+        : (L"dism.exe /Online /Disable-Feature /FeatureName:" + utf8_to_wide(feature_name) + L" /NoRestart");
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        out_error = "Failed to launch DISM (run as Admin).";
+        return false;
+    }
+    WaitForSingleObject(pi.hProcess, 60000);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (code == 0 || code == 3010) {
+        if (code == 3010) out_error = "Feature updated (reboot required to complete).";
+        return true;
+    }
+    out_error = "DISM exited with code " + std::to_string(code) + " (try Admin).";
+    return false;
+}
+
+bool remove_provisioned_appx(const std::string& package_name, std::string& out_error) {
+    if (package_name.empty()) return false;
+    std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \""
+                       L"Remove-AppxProvisionedPackage -Online -PackageName '" + utf8_to_wide(package_name) + L"'\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        out_error = "Failed to launch PowerShell.";
+        return false;
+    }
+    WaitForSingleObject(pi.hProcess, 30000);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (code == 0) return true;
+    out_error = "Remove-AppxProvisionedPackage failed (run as Admin).";
+    return false;
+}
+
+RealtimeInstallTracer::~RealtimeInstallTracer() {
+    stop();
+}
+
+bool RealtimeInstallTracer::start() {
+    stop();
+
+    stop_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!stop_event_) return false;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        seen_.clear();
+        pending_.clear();
+    }
+
+    running_.store(true, std::memory_order_release);
+
+    struct WatchDir { KNOWNFOLDERID id; const char* label; };
+    const WatchDir dirs[] = {
+        { FOLDERID_ProgramFiles,    "Live: Program Files" },
+        { FOLDERID_ProgramFilesX86, "Live: Program Files (x86)" },
+        { FOLDERID_LocalAppData,    "Live: AppData\\Local" },
+        { FOLDERID_RoamingAppData,  "Live: AppData\\Roaming" },
+        { FOLDERID_ProgramData,     "Live: ProgramData" }
+    };
+
+    for (const auto& d : dirs) {
+        std::wstring p = get_known_folder_w(d.id);
+        if (!p.empty()) {
+            threads_.emplace_back(&RealtimeInstallTracer::watch_dir_loop, this, std::move(p), std::string(d.label));
+        }
+    }
+
+    threads_.emplace_back(&RealtimeInstallTracer::watch_reg_loop, this, HKEY_CURRENT_USER,  L"Software", KEY_WOW64_64KEY, std::string("Live: HKCU\\Software"));
+    threads_.emplace_back(&RealtimeInstallTracer::watch_reg_loop, this, HKEY_LOCAL_MACHINE, L"SOFTWARE", KEY_WOW64_64KEY, std::string("Live: HKLM\\SOFTWARE"));
+    return true;
+}
+
+void RealtimeInstallTracer::stop() {
+    running_.store(false, std::memory_order_release);
+    if (stop_event_) {
+        SetEvent(stop_event_);
+    }
+    for (auto& t : threads_) {
+        if (t.joinable()) t.join();
+    }
+    threads_.clear();
+    if (stop_event_) {
+        CloseHandle(stop_event_);
+        stop_event_ = nullptr;
+    }
+}
+
+bool RealtimeInstallTracer::poll_new_items(std::vector<LeftoverItem>& out) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (pending_.empty()) return false;
+    out.insert(out.end(), std::make_move_iterator(pending_.begin()), std::make_move_iterator(pending_.end()));
+    pending_.clear();
+    return true;
+}
+
+void RealtimeInstallTracer::watch_dir_loop(std::wstring root_dir, std::string label) {
+    HANDLE dir_h = CreateFileW(
+        root_dir.c_str(),
+        FILE_LIST_DIRECTORY,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
+        nullptr
+    );
+    if (dir_h == INVALID_HANDLE_VALUE) return;
+
+    HANDLE io_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!io_event) {
+        CloseHandle(dir_h);
+        return;
+    }
+
+    std::vector<BYTE> buf(32768);
+    HANDLE wait_handles[2] = { stop_event_, io_event };
+
+    while (running_.load(std::memory_order_acquire)) {
+        ResetEvent(io_event);
+        OVERLAPPED ov{};
+        ov.hEvent = io_event;
+
+        DWORD bytes = 0;
+        BOOL ok = ReadDirectoryChangesW(
+            dir_h, buf.data(), static_cast<DWORD>(buf.size()),
+            FALSE,
+            FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_FILE_NAME,
+            &bytes, &ov, nullptr
+        );
+        if (!ok) break;
+
+        DWORD wait = WaitForMultipleObjects(2, wait_handles, FALSE, INFINITE);
+        if (wait == WAIT_OBJECT_0) {
+            CancelIoEx(dir_h, &ov);
+            break;
+        }
+        if (wait != WAIT_OBJECT_0 + 1) break;
+
+        DWORD transferred = 0;
+        if (!GetOverlappedResult(dir_h, &ov, &transferred, FALSE) || transferred == 0) continue;
+
+        const BYTE* ptr = buf.data();
+        while (true) {
+            const auto* fni = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(ptr);
+            if (fni->Action == FILE_ACTION_ADDED || fni->Action == FILE_ACTION_RENAMED_NEW_NAME) {
+                std::wstring rel(fni->FileName, fni->FileNameLength / sizeof(wchar_t));
+                std::wstring full_w = root_dir + L"\\" + rel;
+                std::string full_utf8 = wide_to_utf8(full_w);
+                if (!is_protected_path_utf8(full_utf8)) {
+                    std::string key = "fs|" + to_lower_ascii(full_utf8);
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (seen_.insert(key).second) {
+                        DWORD attr = GetFileAttributesW(full_w.c_str());
+                        LeftoverItem item;
+                        item.kind = (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY))
+                            ? LeftoverKind::Directory
+                            : LeftoverKind::File;
+                        item.confidence = LeftoverConfidence::High;
+                        item.path = std::move(full_utf8);
+                        item.detail = label;
+                        item.selected = true;
+                        pending_.push_back(std::move(item));
+                    }
+                }
+            }
+            if (fni->NextEntryOffset == 0) break;
+            ptr += fni->NextEntryOffset;
+        }
+    }
+
+    CloseHandle(io_event);
+    CloseHandle(dir_h);
+}
+
+void RealtimeInstallTracer::watch_reg_loop(HKEY root, std::wstring subkey, REGSAM view, std::string label) {
+    HKEY hkey = nullptr;
+    if (RegOpenKeyExW(root, subkey.c_str(), 0, KEY_READ | KEY_NOTIFY | view, &hkey) != ERROR_SUCCESS) {
+        return;
+    }
+
+    auto collect_subkeys = [&](std::unordered_set<std::string>& out_set) {
+        DWORD count = 0, max_len = 0;
+        if (RegQueryInfoKeyW(hkey, nullptr, nullptr, nullptr, &count, &max_len,
+                             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) return;
+        if (count > 8192) count = 8192;
+        std::wstring buf(max_len + 2, L'\0');
+        for (DWORD i = 0; i < count; ++i) {
+            DWORD len = static_cast<DWORD>(buf.size());
+            if (RegEnumKeyExW(hkey, i, buf.data(), &len, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS) {
+                out_set.insert(wide_to_utf8(std::wstring(buf.data(), len)));
+            }
+        }
+    };
+
+    std::unordered_set<std::string> baseline;
+    collect_subkeys(baseline);
+
+    HANDLE reg_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!reg_event) {
+        RegCloseKey(hkey);
+        return;
+    }
+
+    HANDLE wait_handles[2] = { stop_event_, reg_event };
+    std::string base_utf8 = wide_to_utf8(subkey);
+
+    while (running_.load(std::memory_order_acquire)) {
+        ResetEvent(reg_event);
+        if (RegNotifyChangeKeyValue(hkey, FALSE, REG_NOTIFY_CHANGE_NAME, reg_event, TRUE) != ERROR_SUCCESS) {
+            break;
+        }
+        DWORD wait = WaitForMultipleObjects(2, wait_handles, FALSE, INFINITE);
+        if (wait == WAIT_OBJECT_0) break;
+        if (wait != WAIT_OBJECT_0 + 1) break;
+
+        std::unordered_set<std::string> current;
+        collect_subkeys(current);
+        for (const auto& name : current) {
+            if (!baseline.contains(name)) {
+                baseline.insert(name);
+                std::string full_sub = base_utf8 + "\\" + name;
+                std::string key = "reg|" + to_lower_ascii(label + "\\" + full_sub);
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (seen_.insert(key).second) {
+                    LeftoverItem item;
+                    item.kind = LeftoverKind::RegistryKey;
+                    item.confidence = LeftoverConfidence::High;
+                    item.path = std::move(full_sub);
+                    item.detail = label;
+                    item.reg_root = root;
+                    item.reg_view = view;
+                    item.selected = true;
+                    pending_.push_back(std::move(item));
+                }
+            }
+        }
+    }
+
+    CloseHandle(reg_event);
+    RegCloseKey(hkey);
 }
 
 } // namespace ub
