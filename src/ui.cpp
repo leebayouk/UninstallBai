@@ -1971,7 +1971,7 @@ void AppUI::draw_details_drawer(float drawer_width, float full_drawer_width, flo
     );
 
     const bool is_sliding = (drawer_width < full_drawer_width - 1.5f);
-    ImGuiWindowFlags drawer_flags = ImGuiWindowFlags_NoHorizontalScrollbar;
+    ImGuiWindowFlags drawer_flags = ImGuiWindowFlags_None;
     if (is_sliding) {
         drawer_flags |= ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     }
