@@ -336,7 +336,7 @@ std::vector<LeftoverItem> scan_leftovers_impl(
             item.detail = "Install Directory";
             item.confidence = LeftoverConfidence::High;
             item.size_bytes = (item.kind == LeftoverKind::Directory)
-                ? compute_directory_size(wloc)
+                ? compute_directory_size(wloc, progress.cancel)
                 : fs::file_size(wloc, ec);
             seen_paths.insert(to_lower_ascii(item.path));
             results.push_back(std::move(item));
