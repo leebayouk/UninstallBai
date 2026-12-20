@@ -1,0 +1,95 @@
+#include "win_utils.hpp"
+
+#include <ShlObj.h>
+#include <shellapi.h>
+
+namespace ub {
+
+std::string wide_to_utf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return {};
+    std::string out(static_cast<size_t>(len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
+    return out;
+}
+
+std::wstring utf8_to_wide(const std::string& s) {
+    if (s.empty()) return {};
+    int len = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (len <= 0) return {};
+    std::wstring out(static_cast<size_t>(len), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), len);
+    return out;
+}
+
+std::wstring expand_env_w(const std::wstring& s) {
+    if (s.find(L'%') == std::wstring::npos) return s;
+    DWORD needed = ExpandEnvironmentStringsW(s.c_str(), nullptr, 0);
+    if (needed > 1) {
+        std::wstring expanded(needed, L'\0');
+        if (ExpandEnvironmentStringsW(s.c_str(), expanded.data(), needed) > 0) {
+            while (!expanded.empty() && expanded.back() == L'\0') expanded.pop_back();
+            return expanded;
+        }
+    }
+    return s;
+}
+
+std::wstring get_known_folder_w(REFKNOWNFOLDERID id) {
+    PWSTR raw = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &raw)) && raw) {
+        std::wstring result(raw);
+        CoTaskMemFree(raw);
+        return result;
+    }
+    return {};
+}
+
+std::wstring get_self_exe_path() {
+    std::wstring buf(MAX_PATH, L'\0');
+    while (buf.size() <= 32768) {
+        DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        if (n == 0) return {};
+        if (n < buf.size() - 1) {
+            buf.resize(n);
+            return buf;
+        }
+        buf.resize(buf.size() * 2);
+    }
+    return {};
+}
+
+bool delete_path_shell(std::wstring path, bool recycle) {
+    while (path.size() > 3 && (path.back() == L'\\' || path.back() == L'/')) {
+        path.pop_back();
+    }
+    for (wchar_t& c : path) {
+        if (c == L'/') c = L'\\';
+    }
+    path.push_back(L'\0');
+
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = path.c_str();
+    op.fFlags = FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
+    if (recycle) {
+        op.fFlags |= FOF_ALLOWUNDO;
+    }
+    return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
+}
+
+bool get_normal_window_size(HWND hwnd, int& out_w, int& out_h) {
+    if (!hwnd) return false;
+    WINDOWPLACEMENT wp{};
+    wp.length = sizeof(wp);
+    if (!GetWindowPlacement(hwnd, &wp)) return false;
+    int w = wp.rcNormalPosition.right - wp.rcNormalPosition.left;
+    int h = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
+    if (w < 840 || h < 500) return false;
+    out_w = w;
+    out_h = h;
+    return true;
+}
+
+} // namespace ub

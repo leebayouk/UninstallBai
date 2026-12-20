@@ -1,0 +1,3 @@
+#include "../src/resource.hpp"
+
+IDI_APP_ICON ICON "uninstallbai.ico"
