@@ -12,6 +12,7 @@ namespace ub {
 struct AppSettings {
     int window_w = 1140;
     int window_h = 720;
+    int drawer_w = 395;
     int sort_col = 0;
     bool sort_asc = true;
     bool compact_density = true;

@@ -692,7 +692,7 @@ bool launch_uninstaller(const InstalledApp& app, bool quiet, HANDLE* out_process
     if (app.hive == RegHive::StoreAppX) {
         if (app.appx_package_full_name.empty()) return false;
         std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Remove-AppxPackage -Package '"
-                         + utf8_to_wide(app.appx_package_full_name) + L"'\"";
+                         + utf8_to_wide(escape_powershell_single_quoted(app.appx_package_full_name)) + L"'\"";
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         si.dwFlags = STARTF_USESHOWWINDOW;
@@ -740,9 +740,23 @@ bool launch_uninstaller(const InstalledApp& app, bool quiet, HANDLE* out_process
         if (!exe_probe.empty()) {
             std::ifstream pfs{ fs::path(exe_probe), std::ios::binary };
             if (pfs.is_open()) {
-                probe.resize(65536, '\0');
-                pfs.read(probe.data(), static_cast<std::streamsize>(probe.size()));
+                constexpr size_t kHeadBytes = 131072;
+                constexpr size_t kTailBytes = 65536;
+                probe.resize(kHeadBytes, '\0');
+                pfs.read(probe.data(), static_cast<std::streamsize>(kHeadBytes));
                 probe.resize(static_cast<size_t>(pfs.gcount()));
+                pfs.clear();
+                pfs.seekg(0, std::ios::end);
+                std::streamoff total_len = pfs.tellg();
+                if (total_len > static_cast<std::streamoff>(kHeadBytes)) {
+                    std::streamoff tail_start = std::max<std::streamoff>(static_cast<std::streamoff>(kHeadBytes), total_len - static_cast<std::streamoff>(kTailBytes));
+                    size_t to_read = static_cast<size_t>(total_len - tail_start);
+                    std::string tail(to_read, '\0');
+                    pfs.seekg(tail_start, std::ios::beg);
+                    pfs.read(tail.data(), static_cast<std::streamsize>(to_read));
+                    tail.resize(static_cast<size_t>(pfs.gcount()));
+                    probe.append(tail);
+                }
             }
         }
         InstallerKind kind = detect_installer_kind(cmd_utf8, probe);

@@ -235,6 +235,22 @@ void test_v132_progress_and_layout() {
     EXPECT(ub::clamp_drawer_width(400.0f, 600.0f, 1.0f) == 288.0f);
 }
 
+
+void test_v133_backup_and_version_helpers() {
+    std::string b1 = ub::make_unique_backup_stem("Adobe Photoshop 2024", "20261221_063000", 1);
+    std::string b2 = ub::make_unique_backup_stem("Adobe Photoshop 2024", "20261221_063000", 2);
+    EXPECT(b1 != b2);
+    EXPECT(b1.ends_with("_001"));
+    EXPECT(b2.ends_with("_002"));
+    EXPECT(b1.find('/') == std::string::npos && b1.find('\\') == std::string::npos);
+
+    std::string b3 = ub::make_unique_backup_stem("App:Name*Bad?", "20261221_063000", 42);
+    EXPECT(b3.find(':') == std::string::npos && b3.find('*') == std::string::npos && b3.ends_with("_042"));
+
+    EXPECT(ub::detect_installer_kind("C:\\Custom\\remove.exe", "padding...JR.Inno.Setup...tail") == ub::InstallerKind::InnoSetup);
+    EXPECT(ub::detect_installer_kind("C:\\Custom\\remove.exe", "padding....wixburn...tail") == ub::InstallerKind::WiXBurn);
+}
+
 } // namespace
 
 int main() {
@@ -250,6 +266,7 @@ int main() {
     test_v130_installer_and_parsers();
     test_v131_command_safety();
     test_v132_progress_and_layout();
+    test_v133_backup_and_version_helpers();
 
     std::cout << "UninstallBaiLogicTests: " << g_passed << " passed, " << g_failed << " failed.\n";
     return g_failed == 0 ? 0 : 1;

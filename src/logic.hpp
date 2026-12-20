@@ -693,4 +693,11 @@ inline float clamp_drawer_width(float requested_w, float avail_w, float dpi_scal
     return std::clamp(requested_w, min_w, max_w);
 }
 
+
+inline std::string make_unique_backup_stem(std::string_view label, std::string_view timestamp, uint32_t seq) {
+    char seq_buf[16];
+    std::snprintf(seq_buf, sizeof(seq_buf), "%03u", static_cast<unsigned>(seq));
+    return sanitize_filename(std::string(label)) + "_" + std::string(timestamp) + "_" + seq_buf;
+}
+
 } // namespace ub

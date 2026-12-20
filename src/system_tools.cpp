@@ -13,7 +13,6 @@
 #include <wincrypt.h>
 
 #include <algorithm>
-#include <cctype>
 #include <filesystem>
 #include <unordered_map>
 #include <unordered_set>

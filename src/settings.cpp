@@ -5,6 +5,7 @@
 #include <Windows.h>
 #include <shellapi.h>
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -59,6 +60,7 @@ AppSettings load_settings() {
 
         if (k == "window_w")             s.window_w = std::clamp(std::atoi(v.c_str()), 860, 3840);
         else if (k == "window_h")        s.window_h = std::clamp(std::atoi(v.c_str()), 520, 2160);
+        else if (k == "drawer_w")        s.drawer_w = std::clamp(std::atoi(v.c_str()), 310, 520);
         else if (k == "sort_col")        s.sort_col = std::clamp(std::atoi(v.c_str()), 0, 3);
         else if (k == "sort_asc")        s.sort_asc = (v != "0");
         else if (k == "compact")         s.compact_density = (v != "0");
@@ -91,6 +93,7 @@ bool save_settings(const AppSettings& s) {
     if (!ofs.is_open()) return false;
     ofs << "window_w=" << s.window_w << "\n"
         << "window_h=" << s.window_h << "\n"
+        << "drawer_w=" << s.drawer_w << "\n"
         << "sort_col=" << s.sort_col << "\n"
         << "sort_asc=" << (s.sort_asc ? 1 : 0) << "\n"
         << "compact=" << (s.compact_density ? 1 : 0) << "\n"
@@ -169,7 +172,9 @@ std::string backup_registry_key_to_file(const std::string& reg_full_path, const 
                   tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday,
                   tm_val.tm_hour, tm_val.tm_min, tm_val.tm_sec);
 
-    std::wstring out_file = backup_dir + L"\\" + utf8_to_wide(sanitize_filename(label) + "_" + ts + ".reg");
+    static std::atomic<uint32_t> s_backup_seq{0};
+    uint32_t seq = s_backup_seq.fetch_add(1, std::memory_order_relaxed) + 1;
+    std::wstring out_file = backup_dir + L"\\" + utf8_to_wide(make_unique_backup_stem(label, ts, seq) + ".reg");
     std::wstring cmd = L"reg.exe export \"" + utf8_to_wide(reg_full_path) + L"\" \"" + out_file + L"\" /y";
     if (is_wow32) {
         cmd += L" /reg:32";

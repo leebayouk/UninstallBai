@@ -52,14 +52,14 @@ std::vector<std::string> build_search_tokens(const InstalledApp& app) {
     return tokens;
 }
 
-uint64_t compute_directory_size(const fs::path& dir, int max_files = 8000) {
+uint64_t compute_directory_size(const fs::path& dir, const std::atomic<bool>& cancel, int max_files = 8000) {
     uint64_t total = 0;
     int visited = 0;
     std::error_code ec;
 
     fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
     fs::recursive_directory_iterator end;
-    for (; !ec && it != end && visited < max_files; it.increment(ec)) {
+    for (; !ec && it != end && visited < max_files && !cancel.load(std::memory_order_relaxed); it.increment(ec)) {
         DWORD attr = GetFileAttributesW(it->path().c_str());
         if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT)) {
             it.disable_recursion_pending();
@@ -105,7 +105,7 @@ void scan_directory_level(
         item.detail = label;
         if (entry.is_directory(ec)) {
             item.kind = LeftoverKind::Directory;
-            item.size_bytes = compute_directory_size(entry.path());
+            item.size_bytes = compute_directory_size(entry.path(), progress.cancel);
         } else {
             item.kind = LeftoverKind::File;
             item.size_bytes = entry.file_size(ec);
@@ -488,7 +488,9 @@ CleanReport delete_leftovers(const std::vector<LeftoverItem>& items, bool use_re
             std::string hive_str = (item.reg_root == HKEY_CURRENT_USER) ? "HKEY_CURRENT_USER" : "HKEY_LOCAL_MACHINE";
             std::string reg_full = hive_str + "\\" + item.path;
             bool is_wow32 = (item.reg_view == KEY_WOW64_32KEY);
-            std::string bkp = backup_registry_key_to_file(reg_full, "reg_backup", is_wow32);
+            size_t leaf_pos = item.path.rfind('\\');
+            std::string leaf_lbl = (leaf_pos != std::string::npos) ? item.path.substr(leaf_pos + 1) : "reg_backup";
+            std::string bkp = backup_registry_key_to_file(reg_full, leaf_lbl, is_wow32);
             if (!bkp.empty() && report.backup_reg_path.empty()) report.backup_reg_path = bkp;
 
             std::wstring wsub = utf8_to_wide(item.path);

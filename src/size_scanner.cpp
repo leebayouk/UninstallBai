@@ -5,7 +5,6 @@
 
 #include <Windows.h>
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <fstream>

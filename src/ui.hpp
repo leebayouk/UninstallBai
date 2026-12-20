@@ -10,7 +10,6 @@
 #include "types.hpp"
 #include "updater.hpp"
 
-#include <atomic>
 #include <deque>
 #include <future>
 #include <string>
