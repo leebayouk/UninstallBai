@@ -277,7 +277,14 @@ inline bool is_blocked_token(std::string_view lower_view) {
         "tool", "tools", "utility", "utilities", "application", "apps", "core",
         "service", "services", "helper", "launcher", "game", "games", "studio",
         "corporation", "corp", "inc", "llc", "ltd", "gmbh", "technologies", "group",
-        "intel", "amd", "nvidia", "realtek", "google", "apple", "adobe", "valve", "steam"
+        "intel", "amd", "nvidia", "realtek", "google", "apple", "adobe", "valve", "steam",
+        "visual", "desktop", "downloads", "documents", "pictures", "videos", "music",
+        "temp", "cache", "logs", "config", "settings", "backup", "backups", "portable",
+        "audio", "video", "media", "browser", "editor", "player", "viewer", "manager",
+        "monitor", "plugin", "plugins", "addon", "addons", "mods", "epic", "riot",
+        "ubisoft", "blizzard", "rockstar", "oracle", "mozilla", "jetbrains", "autodesk",
+        "github", "electron", "chromium", "python", "java", "dotnet", "release", "content",
+        "current", "default", "public", "shared"
     };
     return kBlocked.contains(std::string(lower_view));
 }
@@ -305,9 +312,24 @@ inline bool is_protected_path_utf8(std::string_view path_utf8) {
     std::string tail = (lower.size() >= 2 && lower[1] == ':') ? lower.substr(2) : lower;
     static const std::unordered_set<std::string> kExactProtected = {
         "\\windows", "\\program files", "\\program files (x86)",
-        "\\programdata", "\\users", "\\perflogs", "\\recovery"
+        "\\programdata", "\\users", "\\perflogs", "\\recovery",
+        "\\games", "\\tools", "\\portable", "\\apps", "\\programs"
     };
     if (kExactProtected.contains(tail)) return true;
+
+    if (tail.rfind("\\users\\", 0) == 0) {
+        size_t after_user = tail.find('\\', 7);
+        if (after_user == std::string::npos) return true;
+        std::string user_rel = tail.substr(after_user);
+        static const std::unordered_set<std::string> kUserRoots = {
+            "\\desktop", "\\documents", "\\downloads", "\\pictures", "\\videos", "\\music",
+            "\\appdata", "\\appdata\\local", "\\appdata\\roaming", "\\appdata\\locallow",
+            "\\appdata\\local\\programs", "\\appdata\\local\\temp",
+            "\\appdata\\local\\microsoft", "\\appdata\\roaming\\microsoft",
+            "\\scoop", "\\scoop\\apps", "\\onedrive"
+        };
+        if (kUserRoots.contains(user_rel)) return true;
+    }
 
     static const char* kProtectedSubstrings[] = {
         "\\windows\\", "\\system32", "\\syswow64", "\\winsxs",
@@ -698,6 +720,107 @@ inline std::string make_unique_backup_stem(std::string_view label, std::string_v
     char seq_buf[16];
     std::snprintf(seq_buf, sizeof(seq_buf), "%03u", static_cast<unsigned>(seq));
     return sanitize_filename(std::string(label)) + "_" + std::string(timestamp) + "_" + seq_buf;
+}
+
+
+inline std::string normalize_path_key(std::string_view path_utf8) {
+    std::string out = to_lower_ascii(std::string(path_utf8));
+    for (char& c : out) {
+        if (c == '/') c = '\\';
+    }
+    while (out.size() > 3 && out.back() == '\\') {
+        out.pop_back();
+    }
+    return out;
+}
+
+inline bool is_path_owned_by_other_app(std::string_view candidate_path, const std::vector<std::string>& other_install_dirs) {
+    std::string cand = normalize_path_key(candidate_path);
+    if (cand.empty()) return false;
+    for (const std::string& raw_other : other_install_dirs) {
+        std::string other = normalize_path_key(raw_other);
+        if (other.size() <= 3) continue;
+        if (cand == other) return true;
+        if (cand.size() > other.size() && cand.rfind(other, 0) == 0 && cand[other.size()] == '\\') return true;
+        if (other.size() > cand.size() && other.rfind(cand, 0) == 0 && other[cand.size()] == '\\') return true;
+    }
+    return false;
+}
+
+inline int match_leftover_confidence(std::string_view candidate_name, const std::vector<std::string>& tokens) {
+    std::string lower = to_lower_ascii(std::string(candidate_name));
+    if (lower.size() > 4 && lower.ends_with(".lnk")) {
+        lower.resize(lower.size() - 4);
+    }
+
+    auto is_sep = [](char c) {
+        return !std::isalnum(static_cast<unsigned char>(c));
+    };
+
+    int best = 0;
+    for (const std::string& tok : tokens) {
+        if (lower == tok) return 2;
+        if (tok.size() < 6) continue;
+
+        size_t pos = 0;
+        while ((pos = lower.find(tok, pos)) != std::string::npos) {
+            bool left_ok = (pos == 0) || is_sep(lower[pos - 1]) ||
+                           (pos < candidate_name.size() && std::isupper(static_cast<unsigned char>(candidate_name[pos])) &&
+                            std::islower(static_cast<unsigned char>(candidate_name[pos - 1])));
+            size_t end = pos + tok.size();
+            bool right_ok = (end == lower.size()) || is_sep(lower[end]) ||
+                            (end < candidate_name.size() && std::isupper(static_cast<unsigned char>(candidate_name[end])));
+            if (left_ok && right_ok) {
+                best = 1;
+                break;
+            }
+            pos += 1;
+        }
+    }
+    return best;
+}
+
+inline std::vector<std::string> build_app_search_tokens(std::string_view app_name, std::string_view install_leaf) {
+    std::vector<std::string> tokens;
+    std::unordered_set<std::string> seen;
+
+    auto add_token = [&](std::string_view raw) {
+        std::string cleaned;
+        cleaned.reserve(raw.size());
+        for (char c : raw) {
+            if (std::isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-' || c == '_') {
+                cleaned.push_back(c);
+            }
+        }
+        std::string lower = to_lower_ascii(trim_copy(cleaned));
+        if (!is_blocked_token(lower) && seen.insert(lower).second) {
+            tokens.push_back(lower);
+        }
+    };
+
+    std::string base_name(app_name);
+    size_t paren = base_name.find('(');
+    if (paren != std::string::npos && paren >= 4) {
+        base_name = trim_copy(std::string_view(base_name).substr(0, paren));
+    }
+    add_token(base_name);
+
+    std::string compact;
+    compact.reserve(base_name.size());
+    for (char c : base_name) {
+        if (std::isalnum(static_cast<unsigned char>(c))) {
+            compact.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+    }
+    if (compact.size() >= 6 && !is_blocked_token(compact) && seen.insert(compact).second) {
+        tokens.push_back(compact);
+    }
+
+    if (!install_leaf.empty()) {
+        add_token(install_leaf);
+    }
+
+    return tokens;
 }
 
 } // namespace ub

@@ -251,6 +251,39 @@ void test_v133_backup_and_version_helpers() {
     EXPECT(ub::detect_installer_kind("C:\\Custom\\remove.exe", "padding....wixburn...tail") == ub::InstallerKind::WiXBurn);
 }
 
+
+void test_v134_force_remove_safety() {
+    EXPECT(ub::is_protected_path_utf8("C:\\Users\\Admin"));
+    EXPECT(ub::is_protected_path_utf8("C:\\Users\\Admin\\Desktop"));
+    EXPECT(ub::is_protected_path_utf8("C:\\Users\\Admin\\Downloads"));
+    EXPECT(ub::is_protected_path_utf8("C:\\Users\\Admin\\AppData\\Local\\Programs"));
+    EXPECT(ub::is_protected_path_utf8("C:\\GAMES"));
+    EXPECT(!ub::is_protected_path_utf8("C:\\GAMES\\Dota 2"));
+
+    auto vs_tokens = ub::build_app_search_tokens("Visual Studio Code", "Microsoft VS Code");
+    EXPECT(ub::match_leftover_confidence("Visual Studio", vs_tokens) == 0);
+    EXPECT(ub::match_leftover_confidence("Visual C++", vs_tokens) == 0);
+    EXPECT(ub::match_leftover_confidence("Visual Studio Code", vs_tokens) == 2);
+    EXPECT(ub::match_leftover_confidence("Microsoft VS Code", vs_tokens) == 2);
+
+    auto riot_tokens = ub::build_app_search_tokens("Riot Vanguard", "Riot Vanguard");
+    EXPECT(ub::match_leftover_confidence("Riot Games", riot_tokens) == 0);
+    EXPECT(ub::match_leftover_confidence("Riot Vanguard", riot_tokens) == 2);
+
+    std::vector<std::string> stream_toks = { "stream" };
+    EXPECT(ub::match_leftover_confidence("upstream", stream_toks) == 0);
+    EXPECT(ub::match_leftover_confidence("stream-cache", stream_toks) == 1);
+    EXPECT(ub::match_leftover_confidence("MyStreamApp", stream_toks) == 1);
+
+    std::vector<std::string> other_apps = { "C:\\GAMES\\Dota 2", "C:\\Program Files\\Adobe\\Adobe Premiere" };
+    EXPECT(ub::is_path_owned_by_other_app("C:\\GAMES", other_apps));
+    EXPECT(ub::is_path_owned_by_other_app("C:\\GAMES\\Dota 2", other_apps));
+    EXPECT(ub::is_path_owned_by_other_app("C:\\GAMES\\Dota 2\\game", other_apps));
+    EXPECT(ub::is_path_owned_by_other_app("C:\\Program Files\\Adobe", other_apps));
+    EXPECT(!ub::is_path_owned_by_other_app("C:\\GAMES\\UnrelatedGame", other_apps));
+    EXPECT(!ub::is_path_owned_by_other_app("C:\\Program Files\\Adobe\\Adobe Photoshop", other_apps));
+}
+
 } // namespace
 
 int main() {
@@ -267,6 +300,7 @@ int main() {
     test_v131_command_safety();
     test_v132_progress_and_layout();
     test_v133_backup_and_version_helpers();
+    test_v134_force_remove_safety();
 
     std::cout << "UninstallBaiLogicTests: " << g_passed << " passed, " << g_failed << " failed.\n";
     return g_failed == 0 ? 0 : 1;

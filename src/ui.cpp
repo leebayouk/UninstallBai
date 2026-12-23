@@ -697,8 +697,15 @@ void AppUI::start_leftover_scan(const InstalledApp& app, bool include_uninstall_
     is_scanning_leftovers_ = true;
     leftover_modal_open_ = true;
 
-    scan_future_ = std::async(std::launch::async, [this, app, include_uninstall_key]() {
-        return scan_leftovers(app, include_uninstall_key, scan_progress_);
+    std::vector<std::string> other_dirs;
+    other_dirs.reserve(apps_.size());
+    for (const auto& a : apps_) {
+        if (a.id != app.id && !a.install_location.empty()) {
+            other_dirs.push_back(a.install_location);
+        }
+    }
+    scan_future_ = std::async(std::launch::async, [this, app, include_uninstall_key, other_dirs = std::move(other_dirs)]() {
+        return scan_leftovers(app, include_uninstall_key, scan_progress_, other_dirs);
     });
 }
 
@@ -714,8 +721,17 @@ void AppUI::start_batch_leftover_scan(const std::vector<InstalledApp>& apps) {
     is_scanning_leftovers_ = true;
     leftover_modal_open_ = true;
 
-    scan_future_ = std::async(std::launch::async, [this, apps]() {
-        return scan_leftovers_batch(apps, scan_progress_);
+    std::unordered_set<std::string> batch_ids;
+    for (const auto& a : apps) batch_ids.insert(a.id);
+    std::vector<std::string> other_dirs;
+    other_dirs.reserve(apps_.size());
+    for (const auto& a : apps_) {
+        if (!batch_ids.contains(a.id) && !a.install_location.empty()) {
+            other_dirs.push_back(a.install_location);
+        }
+    }
+    scan_future_ = std::async(std::launch::async, [this, apps, other_dirs = std::move(other_dirs)]() {
+        return scan_leftovers_batch(apps, scan_progress_, other_dirs);
     });
 }
 

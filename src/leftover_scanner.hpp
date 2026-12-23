@@ -15,12 +15,14 @@ struct ScanProgress {
 std::vector<LeftoverItem> scan_leftovers(
     const InstalledApp& app,
     bool include_uninstall_key,
-    ScanProgress& progress
+    ScanProgress& progress,
+    const std::vector<std::string>& other_install_dirs = {}
 );
 
 std::vector<LeftoverItem> scan_leftovers_batch(
     const std::vector<InstalledApp>& apps,
-    ScanProgress& progress
+    ScanProgress& progress,
+    const std::vector<std::string>& other_install_dirs = {}
 );
 
 CleanReport delete_leftovers(

@@ -20,36 +20,12 @@ bool is_protected_path(const std::wstring& wpath) {
 }
 
 std::vector<std::string> build_search_tokens(const InstalledApp& app) {
-    std::vector<std::string> tokens;
-    std::unordered_set<std::string> seen;
-
-    auto add_token = [&](const std::string& raw) {
-        std::string cleaned;
-        for (char c : raw) {
-            if (std::isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-' || c == '_') {
-                cleaned.push_back(c);
-            }
-        }
-        std::string lower = to_lower_ascii(trim_copy(cleaned));
-        if (!is_blocked_token(lower) && seen.insert(lower).second) {
-            tokens.push_back(lower);
-        }
-    };
-
-    std::string base_name = app.name;
-    size_t paren = base_name.find('(');
-    if (paren != std::string::npos && paren >= 4) base_name = base_name.substr(0, paren);
-    add_token(base_name);
-
-    if (!app.install_location.empty()) {
+    std::string leaf;
+    if (!app.install_location.empty() && !is_protected_path_utf8(app.install_location)) {
         fs::path p(utf8_to_wide(app.install_location));
-        if (p.has_filename()) add_token(wide_to_utf8(p.filename().wstring()));
+        if (p.has_filename()) leaf = wide_to_utf8(p.filename().wstring());
     }
-
-    size_t sp = base_name.find(' ');
-    if (sp != std::string::npos) add_token(base_name.substr(0, sp));
-
-    return tokens;
+    return build_app_search_tokens(app.name, leaf);
 }
 
 uint64_t compute_directory_size(const fs::path& dir, const std::atomic<bool>& cancel, int max_files = 8000) {
@@ -77,6 +53,8 @@ void scan_directory_level(
     const fs::path& root,
     const std::vector<std::string>& tokens,
     const std::string& label,
+    bool shortcuts_only,
+    const std::vector<std::string>& other_install_dirs,
     std::vector<LeftoverItem>& out,
     std::unordered_set<std::string>& seen_paths,
     ScanProgress& progress
@@ -92,18 +70,25 @@ void scan_directory_level(
         if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
         if (is_protected_path(entry.path().wstring())) continue;
 
+        bool is_dir = (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
         std::string name = wide_to_utf8(entry.path().filename().wstring());
-        int conf = match_token_confidence(name, tokens);
+        if (shortcuts_only) {
+            if (is_dir || !to_lower_ascii(name).ends_with(".lnk")) continue;
+        }
+
+        int conf = match_leftover_confidence(name, tokens);
         if (conf == 0) continue;
 
         std::string full_path = wide_to_utf8(entry.path().wstring());
+        if (is_path_owned_by_other_app(full_path, other_install_dirs)) continue;
         if (!seen_paths.insert(to_lower_ascii(full_path)).second) continue;
 
         LeftoverItem item;
         item.confidence = (conf == 2) ? LeftoverConfidence::High : LeftoverConfidence::Medium;
+        item.selected = (conf == 2);
         item.path = full_path;
         item.detail = label;
-        if (entry.is_directory(ec)) {
+        if (is_dir) {
             item.kind = LeftoverKind::Directory;
             item.size_bytes = compute_directory_size(entry.path(), progress.cancel);
         } else {
@@ -140,7 +125,7 @@ void scan_registry_software(
             if (RegEnumKeyExW(key, i, buf.data(), &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) continue;
 
             std::string sub_utf8 = wide_to_utf8(std::wstring(buf.data(), len));
-            int conf = match_token_confidence(sub_utf8, tokens);
+            int conf = match_leftover_confidence(sub_utf8, tokens);
             if (conf == 0) continue;
 
             std::string full = hive_prefix + "\\" + sub_utf8;
@@ -149,6 +134,7 @@ void scan_registry_software(
             LeftoverItem item;
             item.kind = LeftoverKind::RegistryKey;
             item.confidence = (conf == 2) ? LeftoverConfidence::High : LeftoverConfidence::Medium;
+            item.selected = (conf == 2);
             item.path = wide_to_utf8(base_subkey) + "\\" + sub_utf8;
             item.detail = hive_prefix;
             item.reg_root = root;
@@ -182,7 +168,7 @@ void scan_services_leftovers(
             if (RegEnumKeyExW(key, i, buf.data(), &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) continue;
             std::wstring svc_w(buf.data(), len);
             std::string svc_name = wide_to_utf8(svc_w);
-            if (match_token_confidence(svc_name, tokens) == 0) continue;
+            if (match_leftover_confidence(svc_name, tokens) == 0) continue;
 
             HKEY svc_key = nullptr;
             bool skip = false;
@@ -239,7 +225,7 @@ void scan_scheduled_tasks_leftovers(
         if (to_lower_ascii(name) == "microsoft") continue;
 
         if (entry.is_regular_file(ec)) {
-            if (match_token_confidence(name, tokens) == 0) continue;
+            if (match_leftover_confidence(name, tokens) == 0) continue;
             std::string task_name = "\\" + name;
             if (!seen_paths.insert("task\\" + to_lower_ascii(task_name)).second) continue;
 
@@ -251,7 +237,7 @@ void scan_scheduled_tasks_leftovers(
             item.selected = false;
             out.push_back(std::move(item));
             progress.found_count.fetch_add(1);
-        } else if (entry.is_directory(ec) && match_token_confidence(name, tokens) > 0) {
+        } else if (entry.is_directory(ec) && match_leftover_confidence(name, tokens) > 0) {
             for (const auto& sub : fs::directory_iterator(entry.path(), fs::directory_options::skip_permission_denied, ec)) {
                 if (!sub.is_regular_file(ec)) continue;
                 std::string task_name = "\\" + name + "\\" + wide_to_utf8(sub.path().filename().wstring());
@@ -311,6 +297,7 @@ std::vector<LeftoverItem> scan_leftovers_impl(
     const InstalledApp& app,
     bool include_uninstall_key,
     ScanProgress& progress,
+    const std::vector<std::string>& other_install_dirs,
     size_t batch_idx,
     size_t batch_total,
     bool reset_found
@@ -329,7 +316,7 @@ std::vector<LeftoverItem> scan_leftovers_impl(
     if (!app.install_location.empty()) {
         std::wstring wloc = utf8_to_wide(app.install_location);
         std::error_code ec;
-        if (!is_protected_path(wloc) && fs::exists(wloc, ec)) {
+        if (!is_protected_path(wloc) && !is_path_owned_by_other_app(app.install_location, other_install_dirs) && fs::exists(wloc, ec)) {
             LeftoverItem item;
             item.kind = fs::is_directory(wloc, ec) ? LeftoverKind::Directory : LeftoverKind::File;
             item.path = app.install_location;
@@ -378,24 +365,25 @@ std::vector<LeftoverItem> scan_leftovers_impl(
     struct FolderTarget {
         KNOWNFOLDERID id;
         const char* label;
+        bool shortcuts_only;
         float progress_after;
     };
 
     const FolderTarget folders[] = {
-        { FOLDERID_ProgramFiles,       "Program Files",        0.24f },
-        { FOLDERID_ProgramFilesX86,    "Program Files (x86)",  0.34f },
-        { FOLDERID_RoamingAppData,     "AppData\\Roaming",     0.46f },
-        { FOLDERID_LocalAppData,       "AppData\\Local",       0.58f },
-        { FOLDERID_LocalAppDataLow,    "AppData\\LocalLow",    0.66f },
-        { FOLDERID_ProgramData,        "ProgramData",          0.74f },
-        { FOLDERID_Programs,           "Start Menu (User)",    0.80f },
-        { FOLDERID_CommonPrograms,     "Start Menu (All)",     0.84f },
-        { FOLDERID_Desktop,            "Desktop",              0.88f }
+        { FOLDERID_ProgramFiles,       "Program Files",        false, 0.24f },
+        { FOLDERID_ProgramFilesX86,    "Program Files (x86)",  false, 0.34f },
+        { FOLDERID_RoamingAppData,     "AppData\\Roaming",     false, 0.46f },
+        { FOLDERID_LocalAppData,       "AppData\\Local",       false, 0.58f },
+        { FOLDERID_LocalAppDataLow,    "AppData\\LocalLow",    false, 0.66f },
+        { FOLDERID_ProgramData,        "ProgramData",          false, 0.74f },
+        { FOLDERID_Programs,           "Start Menu (User)",    false, 0.80f },
+        { FOLDERID_CommonPrograms,     "Start Menu (All)",     false, 0.84f },
+        { FOLDERID_Desktop,            "Desktop",              true,  0.88f }
     };
 
     for (const auto& f : folders) {
         if (progress.cancel.load()) break;
-        scan_directory_level(get_known_folder_w(f.id), tokens, f.label, results, seen_paths, progress);
+        scan_directory_level(get_known_folder_w(f.id), tokens, f.label, f.shortcuts_only, other_install_dirs, results, seen_paths, progress);
         report_frac(f.progress_after);
     }
 
@@ -418,14 +406,16 @@ std::vector<LeftoverItem> scan_leftovers_impl(
 std::vector<LeftoverItem> scan_leftovers(
     const InstalledApp& app,
     bool include_uninstall_key,
-    ScanProgress& progress
+    ScanProgress& progress,
+    const std::vector<std::string>& other_install_dirs
 ) {
-    return scan_leftovers_impl(app, include_uninstall_key, progress, 0, 1, true);
+    return scan_leftovers_impl(app, include_uninstall_key, progress, other_install_dirs, 0, 1, true);
 }
 
 std::vector<LeftoverItem> scan_leftovers_batch(
     const std::vector<InstalledApp>& apps,
-    ScanProgress& progress
+    ScanProgress& progress,
+    const std::vector<std::string>& other_install_dirs
 ) {
     progress.fraction.store(0.02f);
     progress.found_count.store(0);
@@ -442,7 +432,7 @@ std::vector<LeftoverItem> scan_leftovers_batch(
             progress.fraction.store(compute_batch_progress(i, apps.size(), 1.0f));
             continue;
         }
-        auto items = scan_leftovers_impl(apps[i], false, progress, i, apps.size(), false);
+        auto items = scan_leftovers_impl(apps[i], false, progress, other_install_dirs, i, apps.size(), false);
         if (progress.cancel.load()) break;
         for (auto& it : items) {
             std::string key = std::to_string(static_cast<int>(it.kind)) + "|" + to_lower_ascii(it.path);
