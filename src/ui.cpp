@@ -3725,26 +3725,38 @@ void AppUI::draw_about_modal() {
     const ImVec4 acc = accent_color();
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(sc(520.0f), sc(410.0f)), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(sc(550.0f), sc(456.0f)), ImGuiCond_Appearing);
 
-    if (ImGui::BeginPopupModal("About UninstallBai", &about_modal_open_, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse)) {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGuiWindowFlags modal_flags =
+        ImGuiWindowFlags_NoResize |
+        ImGuiWindowFlags_NoCollapse |
+        ImGuiWindowFlags_NoScrollbar |
+        ImGuiWindowFlags_NoScrollWithMouse;
 
-        // Top hero header card
+    if (ImGui::BeginPopupModal("About UninstallBai", &about_modal_open_, modal_flags)) {
+        // Top hero header card (no scrollbar, clean vertical alignment)
+        const float hero_h = sc(94.0f);
         ImGui::PushStyleColor(ImGuiCol_ChildBg, kBgCard);
         ImGui::PushStyleColor(ImGuiCol_Border, kBorderSoft);
-        ImGui::BeginChild("##AboutHero", ImVec2(0.0f, sc(82.0f)), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 7.0f);
+        ImGui::BeginChild(
+            "##AboutHero",
+            ImVec2(0.0f, hero_h),
+            ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+        );
         {
             const float icon_sz = sc(56.0f);
+            ImVec2 avail_hero = ImGui::GetContentRegionAvail();
             ImVec2 emb_pos = ImGui::GetCursorScreenPos();
-            emb_pos.y += sc(4.0f);
+            emb_pos.y = std::floor(emb_pos.y + std::max(0.0f, (avail_hero.y - icon_sz) * 0.5f));
             ImTextureID brand_tex = icons_ ? icons_->brand_icon() : static_cast<ImTextureID>(0);
             if (brand_tex != static_cast<ImTextureID>(0)) {
                 ImGui::GetWindowDrawList()->AddImage(brand_tex, emb_pos, ImVec2(emb_pos.x + icon_sz, emb_pos.y + icon_sz));
             } else {
                 draw_app_emblem(ImGui::GetWindowDrawList(), emb_pos, icon_sz, acc);
             }
-            ImGui::Dummy(ImVec2(icon_sz, icon_sz + sc(6.0f)));
+            ImGui::Dummy(ImVec2(icon_sz, avail_hero.y));
 
             ImGui::SameLine(0.0f, sc(14.0f));
             ImGui::BeginGroup();
@@ -3767,6 +3779,7 @@ void AppUI::draw_about_modal() {
             ImGui::EndGroup();
         }
         ImGui::EndChild();
+        ImGui::PopStyleVar();
         ImGui::PopStyleColor(2);
 
         ImGui::Spacing();
@@ -3776,40 +3789,51 @@ void AppUI::draw_about_modal() {
         );
         ImGui::Spacing();
 
-        // Compact 2x2 feature highlight cards
-        struct FeatCard { VecIcon icon; ImVec4 col; const char* title; const char* desc; };
+        // Compact 2x2 feature highlight cards (child windows handle clipping & wrapping cleanly with zero scrollbars)
+        struct FeatCard { const char* id; VecIcon icon; ImVec4 col; const char* title; const char* desc; };
         const FeatCard cards[4] = {
-            { VecIcon::Grid,        acc,      "Multi-Storefront Engine", "Win32, Store, Steam, Epic, GOG, Riot, Xbox, Scoop & Choco" },
-            { VecIcon::ShieldCheck, kSuccess, "Boundary-Safe Force",     "Cross-app protected deep scan, Reboot Delete & .reg Undo" },
-            { VecIcon::Broom,       kWarning, "Junk & Registry Cleaner", "Empty folders, dead shortcuts, App Paths, DLLs & MuiCache" },
-            { VecIcon::Sliders,     kPurple,  "Live Tracer & Features",  "Real-time install watcher, Startup, Extensions & DISM" }
+            { "##AboutCard0", VecIcon::Grid,        acc,      "Multi-Storefront Engine", "Win32, Store, Steam, Epic, GOG, Riot, Xbox, Scoop & Choco" },
+            { "##AboutCard1", VecIcon::ShieldCheck, kSuccess, "Boundary-Safe Force",     "Cross-app protected deep scan, Reboot Delete & .reg Undo" },
+            { "##AboutCard2", VecIcon::Broom,       kWarning, "Junk & Registry Cleaner", "Empty folders, dead shortcuts, App Paths, DLLs & MuiCache" },
+            { "##AboutCard3", VecIcon::Sliders,     kPurple,  "Live Tracer & Features",  "Real-time install watcher, Startup, Extensions & DISM" }
         };
 
         const float gap = sc(8.0f);
-        const float card_w = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
-        const float card_h = sc(68.0f);
+        const float card_w = std::floor((ImGui::GetContentRegionAvail().x - gap) * 0.5f);
+        const float card_h = sc(82.0f);
 
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, kBgCard);
+        ImGui::PushStyleColor(ImGuiCol_Border, kBorderSoft);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 7.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(sc(11.0f), sc(9.0f)));
         for (int i = 0; i < 4; ++i) {
             if (i % 2 == 1) ImGui::SameLine(0.0f, gap);
-            ImVec2 cp = ImGui::GetCursorScreenPos();
-            ImVec2 cmax(cp.x + card_w, cp.y + card_h);
-            dl->AddRectFilled(cp, cmax, color_to_u32(kBgCard), 7.0f);
-            dl->AddRect(cp, cmax, color_to_u32(kBorderSoft), 7.0f);
+            ImGui::BeginChild(
+                cards[i].id,
+                ImVec2(card_w, card_h),
+                ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding,
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+            );
+            {
+                ImDrawList* cdl = ImGui::GetWindowDrawList();
+                ImVec2 ic_pos = ImGui::GetCursorScreenPos();
+                float title_h = font_bold_ ? font_bold_->FontSize : ImGui::GetTextLineHeight();
+                draw_vec_icon(cdl, cards[i].icon, ImVec2(ic_pos.x + sc(6.0f), ic_pos.y + title_h * 0.5f), 5.6f * dpi_scale_, color_to_u32(cards[i].col));
+                ImGui::Dummy(ImVec2(sc(16.0f), title_h));
+                ImGui::SameLine(0.0f, sc(4.0f));
+                if (font_bold_) ImGui::PushFont(font_bold_);
+                ImGui::TextColored(kTextPrimary, "%s", cards[i].title);
+                if (font_bold_) ImGui::PopFont();
 
-            draw_vec_icon(dl, cards[i].icon, ImVec2(cp.x + sc(16.0f), cp.y + sc(18.0f)), 5.8f * dpi_scale_, color_to_u32(cards[i].col));
-            if (font_bold_) ImGui::PushFont(font_bold_);
-            draw_clipped_text(dl, cp.x + sc(29.0f), cp.y + sc(9.0f), card_w - sc(38.0f), color_to_u32(kTextPrimary), cards[i].title);
-            if (font_bold_) ImGui::PopFont();
-
-            ImGui::SetCursorScreenPos(ImVec2(cp.x + sc(12.0f), cp.y + sc(30.0f)));
-            ImGui::PushTextWrapPos(cp.x + card_w - sc(10.0f));
-            ImGui::TextColored(kTextMuted, "%s", cards[i].desc);
-            ImGui::PopTextWrapPos();
-
-            ImGui::SetCursorScreenPos(cp);
-            ImGui::Dummy(ImVec2(card_w, card_h));
+                ImGui::PushStyleColor(ImGuiCol_Text, kTextMuted);
+                ImGui::TextWrapped("%s", cards[i].desc);
+                ImGui::PopStyleColor();
+            }
+            ImGui::EndChild();
             if (i == 1) ImGui::Dummy(ImVec2(0.0f, sc(2.0f)));
         }
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
 
         ImGui::Spacing();
         ImGui::TextColored(kTextDim, "CLI: UninstallBai.exe --list --json  |  --export apps.json");
@@ -3823,22 +3847,22 @@ void AppUI::draw_about_modal() {
         ImGui::PushStyleColor(ImGuiCol_Button, acc);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accent_hover_color());
         ImGui::PushStyleColor(ImGuiCol_Text, kTextOnAccent);
-        if (ImGui::Button("GitHub Repo", ImVec2(sc(108.0f), sc(28.0f)))) open_url(repo_url);
+        if (ImGui::Button("GitHub Repo", ImVec2(sc(114.0f), sc(28.0f)))) open_url(repo_url);
         ImGui::PopStyleColor(3);
 
         ImGui::SameLine();
-        if (ImGui::Button("Releases", ImVec2(sc(86.0f), sc(28.0f)))) open_url(rel_url);
+        if (ImGui::Button("Releases", ImVec2(sc(90.0f), sc(28.0f)))) open_url(rel_url);
 
         ImGui::SameLine();
         if (is_checking_updates_) ImGui::BeginDisabled();
-        if (ImGui::Button(is_checking_updates_ ? "Checking..." : "Check Updates", ImVec2(sc(114.0f), sc(28.0f)))) {
+        if (ImGui::Button(is_checking_updates_ ? "Checking..." : "Check Updates", ImVec2(sc(126.0f), sc(28.0f)))) {
             check_updates_async(true);
         }
         if (is_checking_updates_) ImGui::EndDisabled();
 
-        float close_x = ImGui::GetWindowWidth() - sc(94.0f);
-        if (close_x > sc(330.0f)) ImGui::SameLine(close_x);
-        if (ImGui::Button("Close", ImVec2(sc(80.0f), sc(28.0f)))) {
+        float close_x = ImGui::GetWindowWidth() - sc(98.0f);
+        if (close_x > sc(360.0f)) ImGui::SameLine(close_x);
+        if (ImGui::Button("Close", ImVec2(sc(84.0f), sc(28.0f)))) {
             about_modal_open_ = false;
             ImGui::CloseCurrentPopup();
         }
