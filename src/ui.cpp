@@ -3817,11 +3817,11 @@ void AppUI::draw_about_modal() {
             {
                 ImDrawList* cdl = ImGui::GetWindowDrawList();
                 ImVec2 ic_pos = ImGui::GetCursorScreenPos();
-                float title_h = font_bold_ ? font_bold_->FontSize : ImGui::GetTextLineHeight();
+                if (font_bold_) ImGui::PushFont(font_bold_);
+                float title_h = ImGui::GetTextLineHeight();
                 draw_vec_icon(cdl, cards[i].icon, ImVec2(ic_pos.x + sc(6.0f), ic_pos.y + title_h * 0.5f), 5.6f * dpi_scale_, color_to_u32(cards[i].col));
                 ImGui::Dummy(ImVec2(sc(16.0f), title_h));
                 ImGui::SameLine(0.0f, sc(4.0f));
-                if (font_bold_) ImGui::PushFont(font_bold_);
                 ImGui::TextColored(kTextPrimary, "%s", cards[i].title);
                 if (font_bold_) ImGui::PopFont();
 
