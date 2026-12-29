@@ -439,7 +439,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         bool animating = ui.render(dt);
 
         ImGui::Render();
-        constexpr float clear_color[4] = { 0.067f, 0.086f, 0.122f, 1.0f };
+        constexpr float clear_color[4] = { 0.075f, 0.090f, 0.122f, 1.0f };
         ID3D11RenderTargetView* rtv = g_d3d.rtv.Get();
         g_d3d.context->OMSetRenderTargets(1, &rtv, nullptr);
         g_d3d.context->ClearRenderTargetView(rtv, clear_color);

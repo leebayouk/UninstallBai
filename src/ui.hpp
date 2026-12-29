@@ -93,11 +93,10 @@ private:
     void start_async_junk_cleanup();
 
     void draw_top_bar(float dt);
-    bool draw_workspace_bar(float dt);
+    bool draw_sidebar(float dt, float sidebar_width, float bottom_reserve);
     void draw_hunter_banner();
     void draw_update_banner(float dt);
-    bool draw_filter_bar(float dt);
-    void draw_app_table(float dt, float drawer_width, float bottom_reserve);
+    void draw_app_cards(float dt, float drawer_width, float bottom_reserve);
     void draw_details_drawer(float drawer_width, float full_drawer_width, float bottom_reserve);
     void draw_batch_bar(float batch_bar_height);
     void draw_startup_view(float bottom_reserve);
@@ -257,17 +256,9 @@ private:
     SpringFloat batch_bar_spring_;
     SpringFloat update_banner_spring_;
 
-    SpringFloat ws_pill_x_;
-    SpringFloat ws_pill_w_;
-    bool ws_pill_initialized_ = false;
-
-    SpringFloat tab_pill_x_;
-    SpringFloat tab_pill_w_;
-    bool tab_pill_initialized_ = false;
-
-    SpringFloat drv_pill_x_;
-    SpringFloat drv_pill_w_;
-    bool drv_pill_initialized_ = false;
+    SpringFloat sidebar_pill_y_;
+    SpringFloat sidebar_pill_h_;
+    bool sidebar_pill_initialized_ = false;
 
     float title_btn_hover_[3] = { 0.0f, 0.0f, 0.0f };
     float scan_bar_anim_ = 0.0f;
@@ -275,10 +266,12 @@ private:
     float shimmer_time_ = 0.0f;
     std::unordered_map<std::string, float> row_hover_anim_;
     float top_btn_hover_[5] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
-    float ws_tab_hover_[7] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    float sidebar_hover_[8] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     std::vector<Toast> toasts_;
 
     uint64_t shown_size_kb_ = 0;
+    int user_apps_count_ = 0;
+    int system_apps_count_ = 0;
 };
 
 } // namespace ub
