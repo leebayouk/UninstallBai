@@ -264,12 +264,12 @@ void load_ui_fonts(ImGuiIO& io, float dpi_scale, ImFont*& out_bold, ImFont*& out
     cfg.OversampleV = 2;
     cfg.PixelSnapH = false;
 
-    ImFont* reg = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 15.0f * dpi_scale, &cfg);
+    ImFont* reg = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 16.0f * dpi_scale, &cfg);
     if (!reg) {
         io.Fonts->AddFontDefault();
     }
-    out_bold  = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 15.5f * dpi_scale, &cfg);
-    out_title = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 19.0f * dpi_scale, &cfg);
+    out_bold  = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 17.0f * dpi_scale, &cfg);
+    out_title = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 22.0f * dpi_scale, &cfg);
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {

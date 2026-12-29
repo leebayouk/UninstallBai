@@ -71,54 +71,54 @@ enum class VecIcon {
 };
 
 void draw_vec_icon(ImDrawList* dl, VecIcon icon, ImVec2 center, float r, ImU32 col) {
-    const float lw = 1.45f;
+    const float lw = 1.4f;
     switch (icon) {
         case VecIcon::Search: {
             ImVec2 c(center.x - r * 0.14f, center.y - r * 0.14f);
-            float cr = r * 0.56f;
+            float cr = r * 0.54f;
             dl->AddCircle(c, cr, col, 16, lw);
             dl->AddLine(ImVec2(c.x + cr * 0.72f, c.y + cr * 0.72f),
-                        ImVec2(center.x + r * 0.82f, center.y + r * 0.82f), col, lw + 0.2f);
+                        ImVec2(center.x + r * 0.78f, center.y + r * 0.78f), col, lw);
             break;
         }
         case VecIcon::Download: {
-            dl->AddLine(ImVec2(center.x, center.y - r * 0.78f), ImVec2(center.x, center.y + r * 0.35f), col, lw);
-            dl->AddLine(ImVec2(center.x - r * 0.42f, center.y - r * 0.05f), ImVec2(center.x, center.y + r * 0.40f), col, lw);
-            dl->AddLine(ImVec2(center.x + r * 0.42f, center.y - r * 0.05f), ImVec2(center.x, center.y + r * 0.40f), col, lw);
-            dl->AddLine(ImVec2(center.x - r * 0.72f, center.y + r * 0.76f), ImVec2(center.x + r * 0.72f, center.y + r * 0.76f), col, lw);
+            dl->AddLine(ImVec2(center.x, center.y - r * 0.70f), ImVec2(center.x, center.y + r * 0.35f), col, lw);
+            dl->AddLine(ImVec2(center.x - r * 0.38f, center.y), ImVec2(center.x, center.y + r * 0.38f), col, lw);
+            dl->AddLine(ImVec2(center.x + r * 0.38f, center.y), ImVec2(center.x, center.y + r * 0.38f), col, lw);
+            dl->AddLine(ImVec2(center.x - r * 0.65f, center.y + r * 0.72f), ImVec2(center.x + r * 0.65f, center.y + r * 0.72f), col, lw);
             break;
         }
         case VecIcon::Gear: {
-            dl->AddCircle(center, r * 0.34f, col, 12, lw);
-            dl->AddCircle(center, r * 0.68f, col, 12, lw * 0.9f);
-            for (int i = 0; i < 6; ++i) {
-                float a = i * 1.0471975f;
+            dl->AddCircle(center, r * 0.58f, col, 14, lw);
+            dl->AddCircleFilled(center, r * 0.20f, col);
+            for (int i = 0; i < 4; ++i) {
+                float a = i * 1.5707963f;
                 dl->AddLine(
-                    ImVec2(center.x + std::cos(a) * r * 0.65f, center.y + std::sin(a) * r * 0.65f),
-                    ImVec2(center.x + std::cos(a) * r * 0.95f, center.y + std::sin(a) * r * 0.95f),
-                    col, lw + 0.3f
+                    ImVec2(center.x + std::cos(a) * r * 0.58f, center.y + std::sin(a) * r * 0.58f),
+                    ImVec2(center.x + std::cos(a) * r * 0.90f, center.y + std::sin(a) * r * 0.90f),
+                    col, lw
                 );
             }
             break;
         }
         case VecIcon::Refresh: {
             dl->PathClear();
-            dl->PathArcTo(center, r * 0.72f, 0.45f, 5.45f, 18);
+            dl->PathArcTo(center, r * 0.68f, 0.55f, 5.45f, 16);
             dl->PathStroke(col, 0, lw);
-            ImVec2 tip(center.x + std::cos(5.45f) * r * 0.72f, center.y + std::sin(5.45f) * r * 0.72f);
-            dl->AddLine(tip, ImVec2(tip.x - r * 0.46f, tip.y - r * 0.08f), col, lw);
-            dl->AddLine(tip, ImVec2(tip.x + r * 0.06f, tip.y - r * 0.46f), col, lw);
+            ImVec2 tip(center.x + std::cos(5.45f) * r * 0.68f, center.y + std::sin(5.45f) * r * 0.68f);
+            dl->AddLine(tip, ImVec2(tip.x - r * 0.42f, tip.y - r * 0.06f), col, lw);
+            dl->AddLine(tip, ImVec2(tip.x + r * 0.06f, tip.y - r * 0.42f), col, lw);
             break;
         }
         case VecIcon::Help: {
-            dl->AddCircle(center, r * 0.82f, col, 18, lw);
+            dl->AddCircle(center, r * 0.78f, col, 16, lw);
             ImVec2 qsz = ImGui::CalcTextSize("?");
             dl->AddText(ImVec2(std::floor(center.x - qsz.x * 0.5f), std::floor(center.y - qsz.y * 0.5f)), col, "?");
             break;
         }
         case VecIcon::Grid: {
             float g = r * 0.16f;
-            float s = r * 0.56f;
+            float s = r * 0.50f;
             dl->AddRect(ImVec2(center.x - g - s, center.y - g - s), ImVec2(center.x - g, center.y - g), col, 1.5f, 0, lw);
             dl->AddRect(ImVec2(center.x + g, center.y - g - s), ImVec2(center.x + g + s, center.y - g), col, 1.5f, 0, lw);
             dl->AddRect(ImVec2(center.x - g - s, center.y + g), ImVec2(center.x - g, center.y + g + s), col, 1.5f, 0, lw);
@@ -126,87 +126,77 @@ void draw_vec_icon(ImDrawList* dl, VecIcon icon, ImVec2 center, float r, ImU32 c
             break;
         }
         case VecIcon::Rocket: {
-            dl->AddLine(ImVec2(center.x - r * 0.55f, center.y + r * 0.55f), ImVec2(center.x + r * 0.58f, center.y - r * 0.58f), col, lw + 0.3f);
-            dl->AddLine(ImVec2(center.x + r * 0.58f, center.y - r * 0.58f), ImVec2(center.x + r * 0.05f, center.y - r * 0.58f), col, lw);
-            dl->AddLine(ImVec2(center.x + r * 0.58f, center.y - r * 0.58f), ImVec2(center.x + r * 0.58f, center.y - r * 0.05f), col, lw);
-            dl->AddCircle(ImVec2(center.x - r * 0.45f, center.y + r * 0.45f), r * 0.22f, col, 8, lw);
+            // Simple clean upward arrow for Startup
+            dl->AddLine(ImVec2(center.x, center.y + r * 0.68f), ImVec2(center.x, center.y - r * 0.62f), col, lw);
+            dl->AddLine(ImVec2(center.x - r * 0.46f, center.y - r * 0.16f), ImVec2(center.x, center.y - r * 0.66f), col, lw);
+            dl->AddLine(ImVec2(center.x + r * 0.46f, center.y - r * 0.16f), ImVec2(center.x, center.y - r * 0.66f), col, lw);
             break;
         }
         case VecIcon::Puzzle: {
-            dl->AddRect(ImVec2(center.x - r * 0.65f, center.y - r * 0.55f), ImVec2(center.x + r * 0.55f, center.y + r * 0.65f), col, 2.0f, 0, lw);
-            dl->AddCircleFilled(ImVec2(center.x + r * 0.62f, center.y + r * 0.05f), r * 0.22f, col);
-            dl->AddCircleFilled(ImVec2(center.x - r * 0.05f, center.y - r * 0.62f), r * 0.22f, col);
+            // Simple clean rounded block for Extensions
+            dl->AddRect(ImVec2(center.x - r * 0.62f, center.y - r * 0.62f), ImVec2(center.x + r * 0.62f, center.y + r * 0.62f), col, 2.5f, 0, lw);
+            dl->AddCircleFilled(center, r * 0.20f, col);
             break;
         }
         case VecIcon::Camera: {
-            dl->AddRect(ImVec2(center.x - r * 0.80f, center.y - r * 0.50f), ImVec2(center.x + r * 0.80f, center.y + r * 0.62f), col, 2.0f, 0, lw);
-            dl->AddCircle(ImVec2(center.x, center.y + r * 0.06f), r * 0.32f, col, 14, lw);
-            dl->AddLine(ImVec2(center.x - r * 0.32f, center.y - r * 0.66f), ImVec2(center.x + r * 0.32f, center.y - r * 0.66f), col, lw);
+            // Simple clean viewfinder circle for Snapshots
+            dl->AddRect(ImVec2(center.x - r * 0.72f, center.y - r * 0.54f), ImVec2(center.x + r * 0.72f, center.y + r * 0.54f), col, 2.5f, 0, lw);
+            dl->AddCircle(center, r * 0.26f, col, 12, lw);
             break;
         }
         case VecIcon::Broom: {
-            dl->AddLine(ImVec2(center.x + r * 0.15f, center.y - r * 0.78f), ImVec2(center.x - r * 0.15f, center.y + r * 0.05f), col, lw);
-            dl->AddQuad(
-                ImVec2(center.x - r * 0.42f, center.y + r * 0.05f),
-                ImVec2(center.x + r * 0.32f, center.y + r * 0.05f),
-                ImVec2(center.x + r * 0.62f, center.y + r * 0.78f),
-                ImVec2(center.x - r * 0.68f, center.y + r * 0.78f),
-                col, lw
-            );
+            // Simple minimalist 4-point clean sparkle for Junk & Registry
+            ImVec2 pts[4] = {
+                ImVec2(center.x, center.y - r * 0.80f),
+                ImVec2(center.x + r * 0.68f, center.y),
+                ImVec2(center.x, center.y + r * 0.80f),
+                ImVec2(center.x - r * 0.68f, center.y)
+            };
+            dl->AddPolyline(pts, 4, col, ImDrawFlags_Closed, lw);
             break;
         }
         case VecIcon::History: {
-            dl->PathClear();
-            dl->PathArcTo(center, r * 0.75f, -1.2f, 4.4f, 18);
-            dl->PathStroke(col, 0, lw);
-            dl->AddLine(center, ImVec2(center.x, center.y - r * 0.42f), col, lw);
-            dl->AddLine(center, ImVec2(center.x + r * 0.36f, center.y + r * 0.18f), col, lw);
+            dl->AddCircle(center, r * 0.70f, col, 16, lw);
+            dl->AddLine(center, ImVec2(center.x, center.y - r * 0.40f), col, lw);
+            dl->AddLine(center, ImVec2(center.x + r * 0.34f, center.y + r * 0.14f), col, lw);
             break;
         }
         case VecIcon::Sliders: {
-            dl->AddLine(ImVec2(center.x - r * 0.75f, center.y - r * 0.42f), ImVec2(center.x + r * 0.75f, center.y - r * 0.42f), col, lw);
-            dl->AddCircleFilled(ImVec2(center.x - r * 0.25f, center.y - r * 0.42f), r * 0.22f, col);
-            dl->AddLine(ImVec2(center.x - r * 0.75f, center.y + r * 0.42f), ImVec2(center.x + r * 0.75f, center.y + r * 0.42f), col, lw);
-            dl->AddCircleFilled(ImVec2(center.x + r * 0.28f, center.y + r * 0.42f), r * 0.22f, col);
+            dl->AddLine(ImVec2(center.x - r * 0.70f, center.y - r * 0.38f), ImVec2(center.x + r * 0.70f, center.y - r * 0.38f), col, lw);
+            dl->AddCircleFilled(ImVec2(center.x - r * 0.24f, center.y - r * 0.38f), r * 0.20f, col);
+            dl->AddLine(ImVec2(center.x - r * 0.70f, center.y + r * 0.38f), ImVec2(center.x + r * 0.70f, center.y + r * 0.38f), col, lw);
+            dl->AddCircleFilled(ImVec2(center.x + r * 0.26f, center.y + r * 0.38f), r * 0.20f, col);
             break;
         }
         case VecIcon::ListBars: {
             for (int row = -1; row <= 1; ++row) {
-                float y = center.y + row * r * 0.56f;
-                dl->AddCircleFilled(ImVec2(center.x - r * 0.65f, y), 1.3f, col);
-                dl->AddLine(ImVec2(center.x - r * 0.30f, y), ImVec2(center.x + r * 0.78f, y), col, lw);
+                float y = center.y + row * r * 0.52f;
+                dl->AddLine(ImVec2(center.x - r * 0.68f, y), ImVec2(center.x + r * 0.68f, y), col, lw);
             }
             break;
         }
         case VecIcon::Trash: {
-            dl->AddLine(ImVec2(center.x - r * 0.72f, center.y - r * 0.50f), ImVec2(center.x + r * 0.72f, center.y - r * 0.50f), col, lw);
-            dl->AddLine(ImVec2(center.x - r * 0.28f, center.y - r * 0.80f), ImVec2(center.x + r * 0.28f, center.y - r * 0.80f), col, lw);
-            dl->AddRect(ImVec2(center.x - r * 0.52f, center.y - r * 0.45f), ImVec2(center.x + r * 0.52f, center.y + r * 0.78f), col, 1.5f, 0, lw);
-            dl->AddLine(ImVec2(center.x - r * 0.18f, center.y - r * 0.15f), ImVec2(center.x - r * 0.18f, center.y + r * 0.48f), col, lw * 0.9f);
-            dl->AddLine(ImVec2(center.x + r * 0.18f, center.y - r * 0.15f), ImVec2(center.x + r * 0.18f, center.y + r * 0.48f), col, lw * 0.9f);
+            // Simple clean bin outline (lid + body)
+            dl->AddLine(ImVec2(center.x - r * 0.66f, center.y - r * 0.46f), ImVec2(center.x + r * 0.66f, center.y - r * 0.46f), col, lw);
+            dl->AddLine(ImVec2(center.x - r * 0.24f, center.y - r * 0.74f), ImVec2(center.x + r * 0.24f, center.y - r * 0.74f), col, lw);
+            dl->AddRect(ImVec2(center.x - r * 0.46f, center.y - r * 0.42f), ImVec2(center.x + r * 0.46f, center.y + r * 0.72f), col, 1.5f, 0, lw);
             break;
         }
         case VecIcon::ShieldCheck: {
-            ImVec2 pts[5] = {
-                ImVec2(center.x, center.y - r * 0.85f),
-                ImVec2(center.x + r * 0.72f, center.y - r * 0.48f),
-                ImVec2(center.x + r * 0.58f, center.y + r * 0.36f),
-                ImVec2(center.x, center.y + r * 0.88f),
-                ImVec2(center.x - r * 0.58f, center.y + r * 0.36f)
-            };
-            dl->AddPolyline(pts, 5, col, ImDrawFlags_Closed, lw);
-            dl->AddLine(ImVec2(center.x - r * 0.30f, center.y + r * 0.04f), ImVec2(center.x - r * 0.06f, center.y + r * 0.28f), col, lw);
-            dl->AddLine(ImVec2(center.x - r * 0.06f, center.y + r * 0.28f), ImVec2(center.x + r * 0.36f, center.y - r * 0.22f), col, lw);
+            // Simple clean check-circle
+            dl->AddCircle(center, r * 0.76f, col, 16, lw);
+            dl->AddLine(ImVec2(center.x - r * 0.32f, center.y + r * 0.04f), ImVec2(center.x - r * 0.06f, center.y + r * 0.30f), col, lw);
+            dl->AddLine(ImVec2(center.x - r * 0.06f, center.y + r * 0.30f), ImVec2(center.x + r * 0.36f, center.y - r * 0.24f), col, lw);
             break;
         }
         case VecIcon::ChevronDown: {
-            dl->AddLine(ImVec2(center.x - r * 0.55f, center.y - r * 0.22f), ImVec2(center.x, center.y + r * 0.34f), col, lw);
-            dl->AddLine(ImVec2(center.x + r * 0.55f, center.y - r * 0.22f), ImVec2(center.x, center.y + r * 0.34f), col, lw);
+            dl->AddLine(ImVec2(center.x - r * 0.50f, center.y - r * 0.18f), ImVec2(center.x, center.y + r * 0.32f), col, lw);
+            dl->AddLine(ImVec2(center.x + r * 0.50f, center.y - r * 0.18f), ImVec2(center.x, center.y + r * 0.32f), col, lw);
             break;
         }
         case VecIcon::Check: {
-            dl->AddLine(ImVec2(center.x - r * 0.62f, center.y + r * 0.05f), ImVec2(center.x - r * 0.12f, center.y + r * 0.55f), col, lw + 0.3f);
-            dl->AddLine(ImVec2(center.x - r * 0.12f, center.y + r * 0.55f), ImVec2(center.x + r * 0.72f, center.y - r * 0.52f), col, lw + 0.3f);
+            dl->AddLine(ImVec2(center.x - r * 0.56f, center.y + r * 0.04f), ImVec2(center.x - r * 0.10f, center.y + r * 0.50f), col, lw + 0.2f);
+            dl->AddLine(ImVec2(center.x - r * 0.10f, center.y + r * 0.50f), ImVec2(center.x + r * 0.66f, center.y - r * 0.48f), col, lw + 0.2f);
             break;
         }
     }
@@ -227,65 +217,11 @@ void draw_hairline_divider(float pad_y = 4.0f) {
 }
 
 void draw_app_emblem(ImDrawList* dl, ImVec2 pos, float size, const ImVec4& accent) {
-    float cx = pos.x + size * 0.50f;
-    float hw = size * 0.37f;
-    ImVec2 pts[6] = {
-        ImVec2(cx, pos.y + size * 0.08f),
-        ImVec2(cx + hw, pos.y + size * 0.22f),
-        ImVec2(cx + hw * 0.86f, pos.y + size * 0.60f),
-        ImVec2(cx, pos.y + size * 0.92f),
-        ImVec2(cx - hw * 0.86f, pos.y + size * 0.60f),
-        ImVec2(cx - hw, pos.y + size * 0.22f)
-    };
-    dl->AddConvexPolyFilled(pts, 6, color_to_u32(ImVec4(accent.x, accent.y, accent.z, 0.20f)));
-    dl->AddPolyline(pts, 6, color_to_u32(accent), ImDrawFlags_Closed, std::max(1.6f, size * 0.075f));
-    dl->AddLine(ImVec2(cx - hw * 0.52f, pos.y + size * 0.46f), ImVec2(cx + hw * 0.52f, pos.y + size * 0.33f), color_to_u32(accent), std::max(1.5f, size * 0.07f));
-    dl->AddLine(ImVec2(cx - hw * 0.40f, pos.y + size * 0.65f), ImVec2(cx + hw * 0.44f, pos.y + size * 0.53f), color_to_u32(kSuccess), std::max(1.5f, size * 0.07f));
-}
-
-ImVec2 calc_badge_size(const char* text) {
-    ImVec2 sz = ImGui::CalcTextSize(text);
-    return ImVec2(sz.x + 14.0f, sz.y + 4.0f);
-}
-
-void draw_pill_badge_at(ImDrawList* dl, ImVec2 pos, const char* text, const ImVec4& tint) {
-    ImVec2 sz = ImGui::CalcTextSize(text);
-    ImVec4 bg(tint.x, tint.y, tint.z, 0.13f);
-    ImVec4 bd(tint.x, tint.y, tint.z, 0.55f);
-    float pad_x = 7.0f;
-    float pad_y = 2.0f;
-    ImVec2 pmin(pos.x, pos.y);
-    ImVec2 pmax(pos.x + sz.x + pad_x * 2.0f, pos.y + sz.y + pad_y * 2.0f);
-    dl->AddRectFilled(pmin, pmax, color_to_u32(bg), 4.0f);
-    dl->AddRect(pmin, pmax, color_to_u32(bd), 4.0f);
-    dl->AddText(ImVec2(pmin.x + pad_x, pmin.y + pad_y), color_to_u32(tint), text);
-}
-
-void draw_clipped_text(ImDrawList* dl, float x, float y, float max_w, ImU32 col, const std::string& text) {
-    if (max_w <= 6.0f || text.empty()) return;
-    ImVec2 full_sz = ImGui::CalcTextSize(text.c_str());
-    if (full_sz.x <= max_w) {
-        dl->AddText(ImVec2(x, y), col, text.c_str());
-        return;
-    }
-
-    const float ell_w = ImGui::CalcTextSize("...").x;
-    const float avail = max_w - ell_w;
-    if (avail <= 4.0f) return;
-
-    size_t lo = 0;
-    size_t hi = text.size();
-    while (lo < hi) {
-        size_t mid = lo + (hi - lo + 1) / 2;
-        while (mid > lo && (static_cast<unsigned char>(text[mid]) & 0xC0) == 0x80) --mid;
-        if (mid == lo) break;
-        float w = ImGui::CalcTextSize(text.data(), text.data() + mid).x;
-        if (w <= avail) lo = mid;
-        else hi = mid - 1;
-    }
-
-    std::string truncated = text.substr(0, lo) + "...";
-    dl->AddText(ImVec2(x, y), col, truncated.c_str());
+    ImVec2 c(pos.x + size * 0.48f, pos.y + size * 0.48f);
+    float r = size * 0.38f;
+    dl->AddCircle(c, r, color_to_u32(accent), 20, std::max(2.0f, size * 0.12f));
+    ImVec2 bx(pos.x + size * 0.74f, pos.y + size * 0.74f);
+    dl->AddCircleFilled(bx, size * 0.24f, color_to_u32(kDanger));
 }
 
 bool smooth_icon_only_button(
@@ -1300,8 +1236,8 @@ bool AppUI::render(float dt) {
     if (update_banner_spring_.step(show_banner ? 1.0f : 0.0f, 360.0f, 38.0f, dt)) animating = true;
     if (update_banner_spring_.value > 0.02f) draw_update_banner(dt);
 
-    const float status_bar_h = sc(38.0f);
-    const float sidebar_w = std::min(sc(210.0f), vp->Size.x * 0.24f);
+    const float status_bar_h = sc(34.0f);
+    const float sidebar_w = std::min(sc(196.0f), vp->Size.x * 0.23f);
 
     if (draw_sidebar(dt, sidebar_w, status_bar_h)) animating = true;
     ImGui::SameLine(0.0f, sc(12.0f));
@@ -1399,8 +1335,8 @@ bool AppUI::render(float dt) {
 
 void AppUI::draw_top_bar(float dt) {
     const ImVec4 acc = accent_color();
-    const float bar_h = std::max(ImGui::GetFrameHeight(), sc(32.0f));
-    const float emblem_sz = sc(24.0f);
+    const float bar_h = std::max(ImGui::GetFrameHeight(), sc(36.0f));
+    const float emblem_sz = sc(30.0f);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float row_y = ImGui::GetCursorScreenPos().y;
     const float brand_start_x = ImGui::GetCursorScreenPos().x;
@@ -1823,7 +1759,7 @@ bool AppUI::draw_sidebar(float dt, float sidebar_width, float bottom_reserve) {
         { "##NavFeatures",  VecIcon::Sliders,  "Win Features",  WorkspaceTab::Features,   false, false }
     };
 
-    const float item_h = sc(34.0f);
+    const float item_h = sc(31.0f);
     const float item_w = std::max(80.0f, ImGui::GetContentRegionAvail().x);
 
     // Draw smooth spring-gliding active pill & 3px left accent bar
@@ -1879,7 +1815,7 @@ bool AppUI::draw_sidebar(float dt, float sidebar_width, float bottom_reserve) {
 
         ImVec4 fg_col = active ? kTextPrimary : lerp_color(kTextMuted, kTextPrimary, sidebar_hover_[i]);
         ImVec4 ic_col = active ? acc : lerp_color(kTextMuted, kTextPrimary, sidebar_hover_[i]);
-        draw_vec_icon(dl, items[i].icon, ImVec2(pos.x + sc(20.0f), pos.y + item_h * 0.5f), 6.2f * dpi_scale_, color_to_u32(ic_col));
+        draw_vec_icon(dl, items[i].icon, ImVec2(pos.x + sc(20.0f), pos.y + item_h * 0.5f), 5.6f * dpi_scale_, color_to_u32(ic_col));
 
         float ty = std::floor(pos.y + (item_h - ImGui::GetTextLineHeight()) * 0.5f);
         draw_clipped_text(dl, pos.x + sc(34.0f), ty, item_w - sc(44.0f), color_to_u32(fg_col), items[i].label);
@@ -1995,8 +1931,8 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
         return;
     }
 
-    const float card_h = settings_.compact_density ? sc(54.0f) : sc(62.0f);
-    const float card_gap = settings_.compact_density ? sc(7.0f) : sc(9.0f);
+    const float card_h = settings_.compact_density ? sc(48.0f) : sc(56.0f);
+    const float card_gap = settings_.compact_density ? sc(5.0f) : sc(7.0f);
     const float step_h = card_h + card_gap;
 
     if (scroll_to_selected_ && !selected_id_.empty()) {
@@ -2016,10 +1952,10 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float card_w = std::max(sc(220.0f), ImGui::GetContentRegionAvail().x - sc(4.0f));
     const float font_h = ImGui::GetTextLineHeight();
-    const float btn_h = sc(28.0f);
-    const float uninst_w = sc(92.0f);
-    const float force_w = sc(76.0f);
-    const float btn_gap = sc(8.0f);
+    const float btn_h = sc(26.0f);
+    const float uninst_w = sc(88.0f);
+    const float force_w = sc(72.0f);
+    const float btn_gap = sc(6.0f);
     const bool show_inline_btns = (card_w >= sc(440.0f));
 
     // Lock ItemSpacing.y == card_gap so ImGuiListClipper stride matches step_h to the exact pixel
@@ -2034,11 +1970,12 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
             bool is_batch = app.selected_batch && !app.is_protected;
 
             ImGui::PushID(row);
+            ImGui::BeginGroup();
             ImVec2 cmin = ImGui::GetCursorScreenPos();
             ImVec2 cmax(cmin.x + card_w, cmin.y + card_h);
 
             // Compute button coordinates first so card hit area NEVER overlaps the inline buttons
-            float right_edge = cmax.x - sc(12.0f);
+            float right_edge = cmax.x - sc(10.0f);
             float fx = right_edge - force_w;
             float ux = fx - btn_gap - uninst_w;
             float btn_y = std::floor(cmin.y + (card_h - btn_h) * 0.5f);
@@ -2047,7 +1984,6 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
             // Submit card hit area strictly to the left of the inline buttons (zero input stealing!)
             bool card_clicked = ImGui::InvisibleButton("##CardHit", ImVec2(hit_w, card_h));
             bool card_hov = ImGui::IsItemHovered();
-            ImVec2 next_row_cursor = ImGui::GetCursorScreenPos();
 
             // Context menu bound to ##CardHit
             if (ImGui::BeginPopupContextItem("##RowCtx")) {
@@ -2126,8 +2062,8 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
                 }
             }
 
-            // Restore cursor cleanly for the next card row
-            ImGui::SetCursorScreenPos(next_row_cursor);
+            // Close card group so ImGui advances cleanly by exact card_h + card_gap (no SetCursorScreenPos boundary warning)
+            ImGui::EndGroup();
 
             // Smooth card background & border
             float& hover_t = row_hover_anim_[app.id];
@@ -2261,7 +2197,7 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
 
             if (!app.version.empty() && mx + sc(24.0f) < max_x) {
                 draw_meta_dot();
-                std::string ver_s = "v" + app.version;
+                std::string ver_s = (app.version[0] == 'v' || app.version[0] == 'V') ? app.version : ("v" + app.version);
                 ImVec2 vsz = ImGui::CalcTextSize(ver_s.c_str());
                 if (mx + vsz.x <= max_x) {
                     dl->AddText(ImVec2(mx, line2_y), color_to_u32(kTextMuted), ver_s.c_str());
@@ -3768,7 +3704,7 @@ void AppUI::draw_about_modal() {
         ImGui::PushStyleColor(ImGuiCol_Border, kBorderSoft);
         ImGui::BeginChild("##AboutHero", ImVec2(0.0f, sc(82.0f)), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
         {
-            const float icon_sz = sc(52.0f);
+            const float icon_sz = sc(56.0f);
             ImVec2 emb_pos = ImGui::GetCursorScreenPos();
             emb_pos.y += sc(4.0f);
             ImTextureID brand_tex = icons_ ? icons_->brand_icon() : static_cast<ImTextureID>(0);
