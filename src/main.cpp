@@ -256,6 +256,22 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 } // namespace
 
+void load_ui_fonts(ImGuiIO& io, float dpi_scale, ImFont*& out_bold, ImFont*& out_title) {
+    io.Fonts->Clear();
+
+    ImFontConfig cfg{};
+    cfg.OversampleH = 3;
+    cfg.OversampleV = 2;
+    cfg.PixelSnapH = false;
+
+    ImFont* reg = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 15.0f * dpi_scale, &cfg);
+    if (!reg) {
+        io.Fonts->AddFontDefault();
+    }
+    out_bold  = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 15.5f * dpi_scale, &cfg);
+    out_title = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 19.0f * dpi_scale, &cfg);
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
@@ -357,12 +373,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     float dpi_scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
     if (dpi_scale < 1.0f) dpi_scale = 1.0f;
 
-    ImFont* font = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 15.5f * dpi_scale);
-    if (!font) {
-        font = io.Fonts->AddFontDefault();
-    }
-    ImFont* font_bold = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 16.0f * dpi_scale);
-    ImFont* font_title = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 18.5f * dpi_scale);
+    ImFont* font_bold = nullptr;
+    ImFont* font_title = nullptr;
+    load_ui_fonts(io, dpi_scale, font_bold, font_title);
 
     ub::IconCache icons;
     icons.init(g_d3d.device.Get(), instance);
@@ -396,11 +409,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         if (g_pending_dpi_scale > 0.0f) {
             dpi_scale = g_pending_dpi_scale;
             g_pending_dpi_scale = 0.0f;
-            io.Fonts->Clear();
-            ImFont* new_reg = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 15.5f * dpi_scale);
-            if (!new_reg) io.Fonts->AddFontDefault();
-            font_bold = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 16.0f * dpi_scale);
-            font_title = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 18.5f * dpi_scale);
+            load_ui_fonts(io, dpi_scale, font_bold, font_title);
             ImGui_ImplDX11_InvalidateDeviceObjects();
             ImGui_ImplDX11_CreateDeviceObjects();
             ui.set_fonts(font_bold, font_title);

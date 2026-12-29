@@ -60,13 +60,11 @@ private:
     void refresh_features_async();
     void refresh_history();
     void start_junk_scan();
-    void start_winget_check();
     void start_snapshot_capture(bool is_compare);
     void check_updates_async(bool user_initiated);
     void start_update_download();
     void poll_async_tasks();
-    void poll_hunter_mode();
-    void apply_target_to_selection(const HunterTarget& tgt, const char* source_label);
+    void apply_dropped_target(const DropTarget& tgt);
     void select_app_id(const std::string& id);
     void rebuild_filtered_indices();
     void handle_shortcuts();
@@ -78,7 +76,6 @@ private:
     void request_force_remove(const InstalledApp& app);
     void execute_uninstall(const InstalledApp& app, bool quiet);
     void execute_winget_uninstall(const InstalledApp& app);
-    void start_winget_upgrade(const InstalledApp& app);
     void start_batch_uninstall();
     void start_leftover_scan(const InstalledApp& app, bool include_uninstall_key);
     void start_batch_leftover_scan(const std::vector<InstalledApp>& apps);
@@ -94,7 +91,6 @@ private:
 
     void draw_top_bar(float dt);
     bool draw_sidebar(float dt, float sidebar_width, float bottom_reserve);
-    void draw_hunter_banner();
     void draw_update_banner(float dt);
     void draw_app_cards(float dt, float drawer_width, float bottom_reserve);
     void draw_details_drawer(float drawer_width, float full_drawer_width, float bottom_reserve);
@@ -130,8 +126,8 @@ private:
     char drive_filter_ = 0;
     std::string selected_id_;
     std::string last_selected_id_;
-    InstalledApp hunter_portable_app_;
-    bool has_hunter_portable_ = false;
+    InstalledApp dropped_app_;
+    bool has_dropped_app_ = false;
     bool scroll_to_selected_ = false;
 
     char search_buf_[128]{};
@@ -180,17 +176,13 @@ private:
     bool is_running_feature_op_ = false;
     std::string feature_op_label_;
 
-    // WinGet upgrades state
-    std::future<WingetCheckResult> winget_future_;
-    bool is_checking_winget_ = false;
-    int winget_updates_found_ = 0;
-
     // Junk Sweeper state
     JunkScanProgress junk_progress_;
     std::future<std::vector<JunkItem>> junk_future_;
     std::vector<JunkItem> junk_items_;
     bool is_scanning_junk_ = false;
     float junk_bar_anim_ = 0.0f;
+    int junk_filter_subtab_ = 0; // 0 = All, 1 = Files & Links, 2 = Registry
 
     // History state
     std::vector<HistoryEntry> history_;
@@ -204,10 +196,6 @@ private:
     // Delete-on-reboot modal state
     bool reboot_modal_open_ = false;
     std::vector<std::string> locked_delete_paths_;
-
-    // Hunter mode state
-    bool hunter_active_ = false;
-    bool hunter_prev_lbtn_ = false;
 
     // Digital signature cache & async verifier
     std::unordered_map<std::string, SignatureInfo> sig_cache_;
@@ -265,7 +253,8 @@ private:
     float update_bar_anim_ = 0.0f;
     float shimmer_time_ = 0.0f;
     std::unordered_map<std::string, float> row_hover_anim_;
-    float top_btn_hover_[5] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    float top_btn_hover_[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    float logo_hover_ = 0.0f;
     float sidebar_hover_[8] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     std::vector<Toast> toasts_;
 

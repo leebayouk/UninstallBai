@@ -284,6 +284,22 @@ void test_v134_force_remove_safety() {
     EXPECT(!ub::is_path_owned_by_other_app("C:\\Program Files\\Adobe\\Adobe Photoshop", other_apps));
 }
 
+
+void test_v137_registry_cleaner_helpers() {
+    EXPECT(ub::extract_registry_file_target("\"C:\\Program Files\\MyApp\\app.exe\",0") == "C:\\Program Files\\MyApp\\app.exe");
+    EXPECT(ub::extract_registry_file_target("D:\\Games\\Demo\\game.exe.FriendlyAppName") == "D:\\Games\\Demo\\game.exe");
+    EXPECT(ub::extract_registry_file_target("D:\\Games\\Demo\\game.exe.ApplicationCompany") == "D:\\Games\\Demo\\game.exe");
+    EXPECT(ub::extract_registry_file_target("%ProgramFiles%\\App\\app.exe").empty());
+    EXPECT(ub::extract_registry_file_target("C:\\Windows\\System32\\msiexec.exe").empty());
+    EXPECT(ub::extract_registry_file_target("\\\\server\\share\\tool.exe").empty());
+
+    EXPECT(ub::is_safe_reg_cleaner_target("C:\\Program Files\\OldApp\\old.dll"));
+    EXPECT(ub::is_safe_reg_cleaner_target("D:\\Tools\\demo.exe"));
+    EXPECT(!ub::is_safe_reg_cleaner_target("C:\\Windows\\System32\\kernel32.dll"));
+    EXPECT(!ub::is_safe_reg_cleaner_target("C:\\Program Files\\WindowsApps\\App\\app.exe"));
+    EXPECT(!ub::is_safe_reg_cleaner_target("relative\\path.exe"));
+}
+
 } // namespace
 
 int main() {
@@ -301,6 +317,7 @@ int main() {
     test_v132_progress_and_layout();
     test_v133_backup_and_version_helpers();
     test_v134_force_remove_safety();
+    test_v137_registry_cleaner_helpers();
 
     std::cout << "UninstallBaiLogicTests: " << g_passed << " passed, " << g_failed << " failed.\n";
     return g_failed == 0 ? 0 : 1;

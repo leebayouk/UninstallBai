@@ -851,15 +851,10 @@ bool export_apps_csv_to_path(const std::vector<InstalledApp>& apps, const std::s
     return ofs.good();
 }
 
-bool export_apps_csv(const std::vector<InstalledApp>& apps, std::string& out_path) {
-    std::wstring desktop = get_known_folder_w(FOLDERID_Desktop);
-    if (desktop.empty()) return false;
-    out_path = wide_to_utf8(desktop + L"\\UninstallBai_Apps.csv");
-    return export_apps_csv_to_path(apps, out_path);
-}
-
 std::string format_apps_json(const std::vector<InstalledApp>& apps) {
-    std::string out = "[\n";
+    std::string out;
+    out.reserve(apps.size() * 220 + 16);
+    out = "[\n";
     for (size_t i = 0; i < apps.size(); ++i) {
         const auto& a = apps[i];
         std::string drv = a.drive_letter ? (std::string(1, a.drive_letter) + ":") : "";
@@ -885,11 +880,5 @@ bool export_apps_json(const std::vector<InstalledApp>& apps, const std::string& 
     return ofs.good();
 }
 
-bool export_apps_json_desktop(const std::vector<InstalledApp>& apps, std::string& out_path) {
-    std::wstring desktop = get_known_folder_w(FOLDERID_Desktop);
-    if (desktop.empty()) return false;
-    out_path = wide_to_utf8(desktop + L"\\UninstallBai_Apps.json");
-    return export_apps_json(apps, out_path);
-}
 
 } // namespace ub

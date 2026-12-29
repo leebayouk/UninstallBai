@@ -422,17 +422,6 @@ std::vector<LeftoverItem> diff_system_snapshots(const SystemSnapshot& before, co
     return diff;
 }
 
-WingetCheckResult check_winget_updates() {
-    WingetCheckResult res;
-    std::string raw;
-    if (!run_command_capture_stdout(L"winget.exe upgrade --accept-source-agreements --disable-interactivity", raw, 30000)) {
-        res.error = "WinGet is not installed or unavailable.";
-        return res;
-    }
-    res.upgrades = parse_winget_upgrade_output(raw);
-    return res;
-}
-
 bool launch_winget_uninstall(const InstalledApp& app, HANDLE* out_process) {
     const bool has_id = !app.winget_id.empty();
     const std::string& target = has_id ? app.winget_id : app.name;
@@ -451,23 +440,8 @@ bool launch_winget_uninstall(const InstalledApp& app, HANDLE* out_process) {
     return true;
 }
 
-bool launch_winget_upgrade(const std::string& winget_id, HANDLE* out_process) {
-    if (winget_id.empty()) return false;
-    std::wstring cmd = L"winget.exe upgrade --id \"" + utf8_to_wide(winget_id) + L"\" --exact --silent --accept-package-agreements --accept-source-agreements";
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
-        return false;
-    }
-    CloseHandle(pi.hThread);
-    if (out_process) *out_process = pi.hProcess;
-    else CloseHandle(pi.hProcess);
-    return true;
-}
-
-HunterTarget resolve_dropped_path(const std::wstring& dropped_path) {
-    HunterTarget out;
+DropTarget resolve_dropped_path(const std::wstring& dropped_path) {
+    DropTarget out;
     if (dropped_path.empty()) return out;
 
     std::wstring target = dropped_path;
@@ -500,11 +474,11 @@ HunterTarget resolve_dropped_path(const std::wstring& dropped_path) {
     if (fs::is_directory(final_p, ec)) {
         out.install_dir = wide_to_utf8(final_p.wstring());
         out.exe_name = wide_to_utf8(final_p.filename().wstring());
-        out.window_title = out.exe_name;
+        out.display_title = out.exe_name;
     } else {
         out.exe_path = wide_to_utf8(final_p.wstring());
         out.exe_name = wide_to_utf8(final_p.filename().wstring());
-        out.window_title = wide_to_utf8(final_p.stem().wstring());
+        out.display_title = wide_to_utf8(final_p.stem().wstring());
         out.install_dir = wide_to_utf8(final_p.parent_path().wstring());
     }
     return out;

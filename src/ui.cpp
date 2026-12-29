@@ -52,7 +52,6 @@ constexpr const char* kAccentNames[5] = { "Blue", "Emerald", "Violet", "Amber", 
 
 enum class VecIcon {
     Search,
-    Hunter,
     Download,
     Gear,
     Refresh,
@@ -80,14 +79,6 @@ void draw_vec_icon(ImDrawList* dl, VecIcon icon, ImVec2 center, float r, ImU32 c
             dl->AddCircle(c, cr, col, 16, lw);
             dl->AddLine(ImVec2(c.x + cr * 0.72f, c.y + cr * 0.72f),
                         ImVec2(center.x + r * 0.82f, center.y + r * 0.82f), col, lw + 0.2f);
-            break;
-        }
-        case VecIcon::Hunter: {
-            dl->AddCircle(center, r * 0.62f, col, 16, lw);
-            dl->AddLine(ImVec2(center.x - r, center.y), ImVec2(center.x - r * 0.32f, center.y), col, lw);
-            dl->AddLine(ImVec2(center.x + r * 0.32f, center.y), ImVec2(center.x + r, center.y), col, lw);
-            dl->AddLine(ImVec2(center.x, center.y - r), ImVec2(center.x, center.y - r * 0.32f), col, lw);
-            dl->AddLine(ImVec2(center.x, center.y + r * 0.32f), ImVec2(center.x, center.y + r), col, lw);
             break;
         }
         case VecIcon::Download: {
@@ -236,11 +227,20 @@ void draw_hairline_divider(float pad_y = 4.0f) {
 }
 
 void draw_app_emblem(ImDrawList* dl, ImVec2 pos, float size, const ImVec4& accent) {
-    ImVec2 c(pos.x + size * 0.48f, pos.y + size * 0.48f);
-    float r = size * 0.38f;
-    dl->AddCircle(c, r, color_to_u32(accent), 20, std::max(2.0f, size * 0.12f));
-    ImVec2 bx(pos.x + size * 0.74f, pos.y + size * 0.74f);
-    dl->AddCircleFilled(bx, size * 0.24f, color_to_u32(kDanger));
+    float cx = pos.x + size * 0.50f;
+    float hw = size * 0.37f;
+    ImVec2 pts[6] = {
+        ImVec2(cx, pos.y + size * 0.08f),
+        ImVec2(cx + hw, pos.y + size * 0.22f),
+        ImVec2(cx + hw * 0.86f, pos.y + size * 0.60f),
+        ImVec2(cx, pos.y + size * 0.92f),
+        ImVec2(cx - hw * 0.86f, pos.y + size * 0.60f),
+        ImVec2(cx - hw, pos.y + size * 0.22f)
+    };
+    dl->AddConvexPolyFilled(pts, 6, color_to_u32(ImVec4(accent.x, accent.y, accent.z, 0.20f)));
+    dl->AddPolyline(pts, 6, color_to_u32(accent), ImDrawFlags_Closed, std::max(1.6f, size * 0.075f));
+    dl->AddLine(ImVec2(cx - hw * 0.52f, pos.y + size * 0.46f), ImVec2(cx + hw * 0.52f, pos.y + size * 0.33f), color_to_u32(accent), std::max(1.5f, size * 0.07f));
+    dl->AddLine(ImVec2(cx - hw * 0.40f, pos.y + size * 0.65f), ImVec2(cx + hw * 0.44f, pos.y + size * 0.53f), color_to_u32(kSuccess), std::max(1.5f, size * 0.07f));
 }
 
 ImVec2 calc_badge_size(const char* text) {
@@ -393,7 +393,12 @@ void AppUI::apply_theme(float dpi_scale) {
     const bool compact = settings_.compact_density;
     const ImVec4 acc = accent_color();
 
-    s.WindowRounding      = 0.0f;
+    s.AntiAliasedLines           = true;
+    s.AntiAliasedLinesUseTex     = true;
+    s.AntiAliasedFill            = true;
+    s.CurveTessellationTol       = 0.75f;
+    s.CircleTessellationMaxError = 0.20f;
+    s.WindowRounding             = 0.0f;
     s.ChildRounding       = 6.0f;
     s.FrameRounding       = 6.0f;
     s.PopupRounding       = 8.0f;
@@ -488,15 +493,6 @@ void AppUI::start_junk_scan() {
     is_scanning_junk_ = true;
     junk_future_ = std::async(std::launch::async, [this]() {
         return scan_junk_items(junk_progress_);
-    });
-}
-
-void AppUI::start_winget_check() {
-    if (is_checking_winget_) return;
-    is_checking_winget_ = true;
-    push_toast("Checking app updates via WinGet...", accent_color());
-    winget_future_ = std::async(std::launch::async, []() {
-        return check_winget_updates();
     });
 }
 
@@ -644,17 +640,6 @@ void AppUI::execute_winget_uninstall(const InstalledApp& app) {
     push_toast("Running WinGet uninstall for " + app.name + "...", accent_color());
 }
 
-void AppUI::start_winget_upgrade(const InstalledApp& app) {
-    if (app.winget_id.empty()) return;
-    if (launch_winget_upgrade(app.winget_id, nullptr)) {
-        push_toast("Upgrading " + app.name + " via WinGet...", kSuccess);
-        append_history("WinGet Upgrade", app.name + " -> " + app.available_version, 0);
-        refresh_history();
-    } else {
-        push_toast("Failed to launch WinGet upgrade.", kDanger);
-    }
-}
-
 void AppUI::start_batch_uninstall() {
     if (active_uninstall_proc_ || batch_running_) {
         push_toast("Another uninstall is already in progress.", kWarning);
@@ -777,7 +762,7 @@ int AppUI::count_batch_selected() const {
     return n;
 }
 
-void AppUI::apply_target_to_selection(const HunterTarget& tgt, const char* source_label) {
+void AppUI::apply_dropped_target(const DropTarget& tgt) {
     if (!tgt.valid) return;
     workspace_ = WorkspaceTab::Apps;
 
@@ -795,40 +780,40 @@ void AppUI::apply_target_to_selection(const HunterTarget& tgt, const char* sourc
     }
 
     if (matched) {
-        has_hunter_portable_ = false;
+        has_dropped_app_ = false;
         select_app_id(matched->id);
         sync_note_buffer(selected_id_);
         start_signature_check(*matched);
-        push_toast(std::string(source_label) + " matched: " + matched->name, kSuccess);
+        push_toast("Dropped item matched: " + matched->name, kSuccess);
     } else {
-        hunter_portable_app_ = InstalledApp{};
-        hunter_portable_app_.id = "TARGET\\" + (tgt.exe_path.empty() ? tgt.install_dir : tgt.exe_path);
-        hunter_portable_app_.name = tgt.window_title.empty() ? tgt.exe_name : tgt.window_title;
-        hunter_portable_app_.publisher = std::string(source_label) + " target (" + tgt.exe_name + ")";
-        hunter_portable_app_.install_location = tgt.install_dir;
-        hunter_portable_app_.display_icon = tgt.exe_path;
-        hunter_portable_app_.formatted_date = "-";
-        hunter_portable_app_.formatted_size = "-";
-        hunter_portable_app_.name_lower = to_lower_ascii(hunter_portable_app_.name);
-        hunter_portable_app_.publisher_lower = to_lower_ascii(hunter_portable_app_.publisher);
-        hunter_portable_app_.hive = RegHive::Portable;
-        has_hunter_portable_ = true;
-        select_app_id(hunter_portable_app_.id);
+        dropped_app_ = InstalledApp{};
+        dropped_app_.id = "TARGET\\" + (tgt.exe_path.empty() ? tgt.install_dir : tgt.exe_path);
+        dropped_app_.name = tgt.display_title.empty() ? tgt.exe_name : tgt.display_title;
+        dropped_app_.publisher = "Dropped target (" + tgt.exe_name + ")";
+        dropped_app_.install_location = tgt.install_dir;
+        dropped_app_.display_icon = tgt.exe_path;
+        dropped_app_.formatted_date = "-";
+        dropped_app_.formatted_size = "-";
+        dropped_app_.name_lower = to_lower_ascii(dropped_app_.name);
+        dropped_app_.publisher_lower = to_lower_ascii(dropped_app_.publisher);
+        dropped_app_.hive = RegHive::Portable;
+        has_dropped_app_ = true;
+        select_app_id(dropped_app_.id);
         sync_note_buffer(selected_id_);
-        start_signature_check(hunter_portable_app_);
-        push_toast(std::string(source_label) + " targeted: " + hunter_portable_app_.name, kWarning);
+        start_signature_check(dropped_app_);
+        push_toast("Targeted dropped app: " + dropped_app_.name, kWarning);
     }
 
     if (hwnd_) SetForegroundWindow(hwnd_);
 }
 
 void AppUI::handle_dropped_file(const std::wstring& path) {
-    HunterTarget tgt = resolve_dropped_path(path);
+    DropTarget tgt = resolve_dropped_path(path);
     if (!tgt.valid) {
         push_toast("Dropped item could not be resolved.", kWarning);
         return;
     }
-    apply_target_to_selection(tgt, "Drop");
+    apply_dropped_target(tgt);
 }
 
 void AppUI::handle_shortcuts() {
@@ -861,18 +846,13 @@ void AppUI::handle_shortcuts() {
         else if (workspace_ == WorkspaceTab::History) refresh_history();
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-        if (hunter_active_) {
-            hunter_active_ = false;
-            push_toast("Hunter Mode cancelled.", kTextMuted);
-            return;
-        }
         if (!leftover_modal_open_ && !about_modal_open_ && !settings_modal_open_ && !proc_blocker_open_ && !reboot_modal_open_) {
             if (search_buf_[0] != '\0') {
                 search_buf_[0] = '\0';
                 rebuild_filtered_indices();
             } else if (!selected_id_.empty()) {
                 select_app_id("");
-                has_hunter_portable_ = false;
+                has_dropped_app_ = false;
             }
         }
     }
@@ -893,7 +873,7 @@ void AppUI::handle_shortcuts() {
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true)) {
             int next_pos = (cur_pos < 0) ? 0 : std::min(static_cast<int>(filtered_indices_.size()) - 1, cur_pos + 1);
             const auto& app = apps_[filtered_indices_[next_pos]];
-            has_hunter_portable_ = false;
+            has_dropped_app_ = false;
             select_app_id(app.id);
             sync_note_buffer(app.id);
             start_signature_check(app);
@@ -901,7 +881,7 @@ void AppUI::handle_shortcuts() {
         } else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true)) {
             int prev_pos = (cur_pos <= 0) ? 0 : (cur_pos - 1);
             const auto& app = apps_[filtered_indices_[prev_pos]];
-            has_hunter_portable_ = false;
+            has_dropped_app_ = false;
             select_app_id(app.id);
             sync_note_buffer(app.id);
             start_signature_check(app);
@@ -915,14 +895,14 @@ void AppUI::handle_shortcuts() {
             else if (ImGui::IsKeyPressed(ImGuiKey_PageUp, true)) target_pos = std::max(0, target_pos - 12);
             else if (ImGui::IsKeyPressed(ImGuiKey_PageDown, true)) target_pos = std::min(max_idx, target_pos + 12);
             const auto& app = apps_[filtered_indices_[target_pos]];
-            has_hunter_portable_ = false;
+            has_dropped_app_ = false;
             select_app_id(app.id);
             sync_note_buffer(app.id);
             start_signature_check(app);
             scroll_to_selected_ = true;
         } else if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) && cur_pos < 0) {
             const auto& app = apps_[filtered_indices_[0]];
-            has_hunter_portable_ = false;
+            has_dropped_app_ = false;
             select_app_id(app.id);
             sync_note_buffer(app.id);
             start_signature_check(app);
@@ -960,26 +940,6 @@ void AppUI::handle_shortcuts() {
     }
 }
 
-void AppUI::poll_hunter_mode() {
-    if (!hunter_active_) return;
-    if (GetAsyncKeyState(VK_ESCAPE) & 0x8000) {
-        hunter_active_ = false;
-        push_toast("Hunter Mode cancelled.", kTextMuted);
-        return;
-    }
-
-    bool lbtn = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-    bool clicked = lbtn && !hunter_prev_lbtn_;
-    hunter_prev_lbtn_ = lbtn;
-    if (!clicked) return;
-
-    HunterTarget tgt = resolve_window_at_cursor();
-    if (!tgt.valid) return;
-
-    hunter_active_ = false;
-    apply_target_to_selection(tgt, "Hunter");
-}
-
 void AppUI::poll_async_tasks() {
     if (is_refreshing_ && refresh_future_.valid() &&
         refresh_future_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -1001,6 +961,15 @@ void AppUI::poll_async_tasks() {
         available_drives_.assign(drives.begin(), drives.end());
         if (drive_filter_ != 0 && !drives.contains(drive_filter_)) {
             drive_filter_ = 0;
+        }
+        if (!row_hover_anim_.empty()) {
+            std::unordered_set<std::string> live_ids;
+            live_ids.reserve(apps_.size());
+            for (const auto& a : apps_) live_ids.insert(a.id);
+            for (auto it = row_hover_anim_.begin(); it != row_hover_anim_.end(); ) {
+                if (!live_ids.contains(it->first)) it = row_hover_anim_.erase(it);
+                else ++it;
+            }
         }
 
         rebuild_filtered_indices();
@@ -1034,34 +1003,6 @@ void AppUI::poll_async_tasks() {
                     }
                 }
             }
-        }
-    }
-
-    if (is_checking_winget_ && winget_future_.valid() &&
-        winget_future_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        WingetCheckResult wg = winget_future_.get();
-        is_checking_winget_ = false;
-        winget_updates_found_ = 0;
-        for (auto& a : apps_) {
-            a.winget_id.clear();
-            a.available_version.clear();
-            std::string aname = to_lower_ascii(a.name);
-            for (const auto& u : wg.upgrades) {
-                std::string uname = to_lower_ascii(u.name);
-                if (aname == uname || (uname.size() >= 5 && aname.find(uname) != std::string::npos)) {
-                    a.winget_id = u.id;
-                    a.available_version = u.available_version;
-                    ++winget_updates_found_;
-                    break;
-                }
-            }
-        }
-        if (!wg.error.empty()) {
-            push_toast(wg.error, kWarning);
-        } else {
-            char msg[96];
-            std::snprintf(msg, sizeof(msg), "WinGet: %d app update(s) available.", winget_updates_found_);
-            push_toast(msg, winget_updates_found_ > 0 ? kSuccess : kTextMuted);
         }
     }
 
@@ -1205,9 +1146,9 @@ void AppUI::poll_async_tasks() {
 
         char buf[160];
         if (clean_is_junk_) {
-            std::snprintf(buf, sizeof(buf), "Cleaned %d junk items (%d failed).", rep.deleted_count, rep.failed_count);
+            std::snprintf(buf, sizeof(buf), "Cleaned %d junk & registry items (%d failed).", rep.deleted_count, rep.failed_count);
             push_toast(buf, rep.failed_count == 0 ? kSuccess : kWarning);
-            append_history("Junk Sweep", std::to_string(rep.deleted_count) + " items", 0);
+            append_history("Junk & Registry", std::to_string(rep.deleted_count) + " items", 0, rep.backup_reg_path);
             refresh_history();
             start_junk_scan();
         } else {
@@ -1320,15 +1261,14 @@ void AppUI::rebuild_filtered_indices() {
 bool AppUI::render(float dt) {
     if (icons_) icons_->begin_frame();
     poll_async_tasks();
-    poll_hunter_mode();
     handle_shortcuts();
 
     bool animating = is_refreshing_ || is_scanning_leftovers_ || is_scanning_startup_ || is_scanning_ext_ ||
-                     is_scanning_junk_ || is_checking_updates_ || is_downloading_update_ || is_checking_winget_ ||
+                     is_scanning_junk_ || is_checking_updates_ || is_downloading_update_ ||
                      is_capturing_snap_ || is_scanning_features_ || is_running_feature_op_ || is_cleaning_items_ ||
-                     live_tracer_.is_running() || hunter_active_ || !sig_checking_id_.empty() ||
+                     live_tracer_.is_running() || !sig_checking_id_.empty() ||
                      (active_uninstall_proc_ != nullptr) || !toasts_.empty();
-    if (is_refreshing_ || is_downloading_update_ || is_scanning_junk_ || is_checking_winget_ || is_capturing_snap_ ||
+    if (is_refreshing_ || is_downloading_update_ || is_scanning_junk_ || is_capturing_snap_ ||
         is_scanning_features_ || is_running_feature_op_ || is_cleaning_items_) {
         shimmer_time_ += dt;
     }
@@ -1355,8 +1295,6 @@ bool AppUI::render(float dt) {
 
     draw_top_bar(dt);
     draw_hairline_divider(4.0f);
-
-    if (hunter_active_) draw_hunter_banner();
 
     bool show_banner = (update_info_.available && !update_banner_dismissed_) || is_downloading_update_;
     if (update_banner_spring_.step(show_banner ? 1.0f : 0.0f, 360.0f, 38.0f, dt)) animating = true;
@@ -1454,6 +1392,7 @@ bool AppUI::render(float dt) {
     }
 
     if (splitter_hover_ > 0.001f && splitter_hover_ < 0.999f) animating = true;
+    if (logo_hover_ > 0.001f && logo_hover_ < 0.999f) animating = true;
     if (icons_ && icons_->has_pending_loads()) animating = true;
     return animating;
 }
@@ -1482,34 +1421,76 @@ void AppUI::draw_top_bar(float dt) {
     ImVec2 title_sz = ImGui::CalcTextSize("UninstallBai");
     if (font_title_) ImGui::PopFont();
 
-    const float brand_gap = sc(9.0f);
-    const float brand_total_w = emblem_sz + brand_gap + title_sz.x;
-    handle_drag_region("##BrandDrag", brand_total_w);
-
-    ImVec2 emb_pos(brand_start_x, std::floor(row_y + (bar_h - emblem_sz) * 0.5f));
+    // Clickable logo icon opens the About modal
+    const float logo_btn_w = emblem_sz + sc(6.0f);
+    ImVec2 logo_btn_pos(brand_start_x, row_y);
+    bool logo_clicked = ImGui::InvisibleButton("##BrandLogoBtn", ImVec2(logo_btn_w, bar_h));
+    bool logo_hov = ImGui::IsItemHovered();
+    logo_hover_ = exp_decay(logo_hover_, logo_hov ? 1.0f : 0.0f, 18.0f, dt);
+    if (logo_hover_ > 0.01f) {
+        dl->AddRectFilled(
+            logo_btn_pos,
+            ImVec2(logo_btn_pos.x + logo_btn_w, logo_btn_pos.y + bar_h),
+            color_to_u32(ImVec4(acc.x, acc.y, acc.z, 0.16f * logo_hover_)),
+            7.0f
+        );
+        dl->AddRect(
+            logo_btn_pos,
+            ImVec2(logo_btn_pos.x + logo_btn_w, logo_btn_pos.y + bar_h),
+            color_to_u32(ImVec4(acc.x, acc.y, acc.z, 0.55f * logo_hover_)),
+            7.0f
+        );
+    }
+    ImVec2 emb_pos(brand_start_x + sc(3.0f), std::floor(row_y + (bar_h - emblem_sz) * 0.5f));
     ImTextureID brand_tex = icons_ ? icons_->brand_icon() : static_cast<ImTextureID>(0);
     if (brand_tex != static_cast<ImTextureID>(0)) {
         dl->AddImage(brand_tex, emb_pos, ImVec2(emb_pos.x + emblem_sz, emb_pos.y + emblem_sz));
     } else {
         draw_app_emblem(dl, emb_pos, emblem_sz, acc);
     }
+    if (logo_hov) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        ImGui::SetTooltip("About UninstallBai");
+    }
+    if (logo_clicked) {
+        about_modal_open_ = true;
+    }
 
+    // Draggable title text next to logo
+    ImGui::SameLine(0.0f, sc(6.0f));
+    ImVec2 title_pos = ImGui::GetCursorScreenPos();
+    handle_drag_region("##BrandTitleDrag", title_sz.x);
     if (font_title_) ImGui::PushFont(font_title_);
     dl->AddText(
-        ImVec2(brand_start_x + emblem_sz + brand_gap, std::floor(row_y + (bar_h - title_sz.y) * 0.5f)),
+        ImVec2(title_pos.x, std::floor(row_y + (bar_h - title_sz.y) * 0.5f)),
         color_to_u32(kTextPrimary), "UninstallBai"
     );
     if (font_title_) ImGui::PopFont();
 
-    // Version pill badge matching preview ("v1.3.5")
+    // Clickable version pill ("v1.3.7") directly checks for UninstallBai updates
     char ver_badge[32];
     std::snprintf(ver_badge, sizeof(ver_badge), "v%s", kAppVersion);
     ImGui::SameLine(0.0f, sc(8.0f));
     ImVec2 vsz = calc_badge_size(ver_badge);
     ImVec2 vpos = ImGui::GetCursorScreenPos();
-    vpos.y = std::floor(row_y + (bar_h - vsz.y) * 0.5f);
-    draw_pill_badge_at(dl, vpos, ver_badge, kTextMuted);
-    ImGui::Dummy(ImVec2(vsz.x, bar_h));
+    float vy = std::floor(row_y + (bar_h - vsz.y) * 0.5f);
+    ImGui::SetCursorScreenPos(ImVec2(vpos.x, vy));
+    bool ver_clicked = ImGui::InvisibleButton("##VerUpdatePill", vsz);
+    bool ver_hov = ImGui::IsItemHovered();
+    top_btn_hover_[1] = exp_decay(top_btn_hover_[1], ver_hov ? 1.0f : 0.0f, 18.0f, dt);
+    bool upd_highlight = update_info_.available;
+    ImVec4 v_tint = upd_highlight ? acc : lerp_color(kTextMuted, kTextPrimary, top_btn_hover_[1]);
+    draw_pill_badge_at(dl, ImVec2(vpos.x, vy), ver_badge, v_tint);
+    if (upd_highlight) {
+        dl->AddCircleFilled(ImVec2(vpos.x + vsz.x - 2.0f, vy + 2.0f), 3.0f * dpi_scale_, color_to_u32(acc));
+    }
+    if (ver_hov) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        ImGui::SetTooltip("%s", is_checking_updates_ ? "Checking for updates..." : "Click to check for UninstallBai updates");
+    }
+    if (ver_clicked && !is_checking_updates_) {
+        check_updates_async(true);
+    }
 
     if (!is_admin_) {
         ImGui::SameLine(0.0f, sc(6.0f));
@@ -1555,15 +1536,15 @@ void AppUI::draw_top_bar(float dt) {
 
     const bool has_search = (search_buf_[0] != '\0');
     const float filter_btn_w = ImGui::CalcTextSize(filter_btn_lbl).x + sc(34.0f);
-    const float util_icons_w = bar_h * 4.0f + sc(12.0f);
+    const float util_icons_w = bar_h * 2.0f + sc(4.0f);
     const float cap_btn_w = sc(32.0f);
     const float cap_group_w = sc(14.0f) + cap_btn_w * 3.0f + sc(4.0f);
     const float controls_only_w = sc(10.0f) + filter_btn_w + sc(8.0f) + util_icons_w + cap_group_w;
 
     const float win_x = ImGui::GetWindowPos().x;
     const float left_end = ImGui::GetItemRectMax().x - win_x;
-    const float max_search_w = std::max(sc(160.0f), ImGui::GetWindowWidth() - left_end - controls_only_w - sc(38.0f));
-    const float search_w = std::min(sc(310.0f), max_search_w);
+    const float max_search_w = std::max(sc(170.0f), ImGui::GetWindowWidth() - left_end - controls_only_w - sc(38.0f));
+    const float search_w = std::min(sc(340.0f), max_search_w);
     const float right_w = search_w + controls_only_w;
     const float target_x = std::max(left_end + sc(10.0f), ImGui::GetWindowWidth() - right_w - sc(14.0f));
 
@@ -1638,7 +1619,7 @@ void AppUI::draw_top_bar(float dt) {
         ImGui::SetCursorScreenPos(saved_cursor);
     }
 
-    // Filter & Sort dropdown button ("All Apps v")
+    // Filter & Sort dropdown ("All Apps v")
     ImGui::SameLine(target_x + search_w + sc(10.0f));
     ImVec2 fb_pos = ImGui::GetCursorScreenPos();
     bool fb_clicked = ImGui::InvisibleButton("##FilterDropdownBtn", ImVec2(filter_btn_w, bar_h));
@@ -1650,6 +1631,7 @@ void AppUI::draw_top_bar(float dt) {
     ImVec2 fl_sz = ImGui::CalcTextSize(filter_btn_lbl);
     dl->AddText(ImVec2(fb_pos.x + sc(11.0f), std::floor(fb_pos.y + (bar_h - fl_sz.y) * 0.5f)), color_to_u32(kTextPrimary), filter_btn_lbl);
     draw_vec_icon(dl, VecIcon::ChevronDown, ImVec2(fb_pos.x + filter_btn_w - sc(13.0f), fb_pos.y + bar_h * 0.5f), 4.8f * dpi_scale_, color_to_u32(kTextMuted));
+    if (fb_hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     if (fb_clicked) ImGui::OpenPopup("##AppFilterSortPopup");
 
     if (ImGui::BeginPopup("##AppFilterSortPopup")) {
@@ -1711,46 +1693,9 @@ void AppUI::draw_top_bar(float dt) {
         ImGui::EndPopup();
     }
 
-    // Compact icon controls: Hunter, Updates/Export, Refresh, Settings
+    // Ultra-clean 2-icon utility cluster matching preview: Refresh & Settings
     ImGui::SameLine(0.0f, sc(8.0f));
-    if (smooth_icon_only_button("##TopHunter", VecIcon::Hunter, bar_h, "Hunter Mode (pick window)", hunter_active_, kWarning, top_btn_hover_[1], dt)) {
-        hunter_active_ = !hunter_active_;
-        hunter_prev_lbtn_ = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-        if (hunter_active_) push_toast("Hunter Mode: click any app window.", kWarning);
-    }
-
-    ImGui::SameLine(0.0f, sc(4.0f));
-    bool upd_highlight = update_info_.available || winget_updates_found_ > 0;
-    if (smooth_icon_only_button("##TopUpdates", VecIcon::Download, bar_h, "Updates & Export", upd_highlight, acc, top_btn_hover_[2], dt)) {
-        ImGui::OpenPopup("##UpdatesToolsMenu");
-    }
-    if (ImGui::BeginPopup("##UpdatesToolsMenu")) {
-        if (ImGui::MenuItem("Check UninstallBai Update", nullptr, false, !is_checking_updates_)) {
-            check_updates_async(true);
-        }
-        if (ImGui::MenuItem("Check App Updates (WinGet)", nullptr, false, !is_checking_winget_)) {
-            start_winget_check();
-        }
-        ImGui::Separator();
-        if (ImGui::MenuItem("Export Apps CSV to Desktop")) {
-            std::string saved;
-            if (export_apps_csv(apps_, saved)) push_toast("Saved Desktop\\UninstallBai_Apps.csv", kSuccess);
-            else push_toast("CSV export failed.", kDanger);
-        }
-        if (ImGui::MenuItem("Export Apps JSON to Desktop")) {
-            std::string saved;
-            if (export_apps_json_desktop(apps_, saved)) push_toast("Saved Desktop\\UninstallBai_Apps.json", kSuccess);
-            else push_toast("JSON export failed.", kDanger);
-        }
-        ImGui::Separator();
-        if (ImGui::MenuItem("About UninstallBai")) {
-            about_modal_open_ = true;
-        }
-        ImGui::EndPopup();
-    }
-
-    ImGui::SameLine(0.0f, sc(4.0f));
-    if (smooth_icon_only_button("##TopRefresh", VecIcon::Refresh, bar_h, "Refresh (F5)", is_refreshing_, acc, top_btn_hover_[3], dt)) {
+    if (smooth_icon_only_button("##TopRefresh", VecIcon::Refresh, bar_h, "Refresh (F5)", is_refreshing_, acc, top_btn_hover_[2], dt)) {
         if (workspace_ == WorkspaceTab::Startup) refresh_startup_async();
         else if (workspace_ == WorkspaceTab::Extensions) refresh_extensions_async();
         else if (workspace_ == WorkspaceTab::Features) refresh_features_async();
@@ -1759,7 +1704,7 @@ void AppUI::draw_top_bar(float dt) {
     }
 
     ImGui::SameLine(0.0f, sc(4.0f));
-    if (smooth_icon_only_button("##TopSettings", VecIcon::Gear, bar_h, "Settings", false, acc, top_btn_hover_[4], dt)) {
+    if (smooth_icon_only_button("##TopSettings", VecIcon::Gear, bar_h, "Settings", false, acc, top_btn_hover_[3], dt)) {
         settings_modal_open_ = true;
     }
 
@@ -1820,7 +1765,7 @@ void AppUI::draw_top_bar(float dt) {
         }
     }
 
-    if (is_refreshing_ || is_checking_winget_ || is_capturing_snap_ || is_scanning_features_ || is_running_feature_op_ || is_cleaning_items_) {
+    if (is_refreshing_ || is_capturing_snap_ || is_scanning_features_ || is_running_feature_op_ || is_cleaning_items_) {
         ImVec2 pos = ImGui::GetCursorScreenPos();
         float w = ImGui::GetContentRegionAvail().x;
         float seg_w = w * 0.28f;
@@ -1870,7 +1815,7 @@ bool AppUI::draw_sidebar(float dt, float sidebar_width, float bottom_reserve) {
     const NavItem items[8] = {
         { "##NavInstalled", VecIcon::ListBars, inst_lbl,        WorkspaceTab::Apps,       false, false },
         { "##NavSystem",    VecIcon::Grid,     sys_lbl,         WorkspaceTab::Apps,       true,  false },
-        { "##NavJunk",      VecIcon::Broom,    "Junk & Cache",  WorkspaceTab::JunkSweep,  false, false },
+        { "##NavJunk",      VecIcon::Broom,    "Junk & Registry",  WorkspaceTab::JunkSweep,  false, false },
         { "##NavHistory",   VecIcon::History,  hist_lbl,        WorkspaceTab::History,    false, false },
         { "##NavStartup",   VecIcon::Rocket,   start_lbl,       WorkspaceTab::Startup,    false, false },
         { "##NavExt",       VecIcon::Puzzle,   ext_lbl,         WorkspaceTab::Extensions, false, false },
@@ -1982,19 +1927,6 @@ bool AppUI::draw_sidebar(float dt, float sidebar_width, float bottom_reserve) {
     return moving;
 }
 
-void AppUI::draw_hunter_banner() {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(kWarning.x, kWarning.y, kWarning.z, 0.12f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(kWarning.x, kWarning.y, kWarning.z, 0.55f));
-    ImGui::BeginChild("##HunterBanner", ImVec2(0.0f, sc(34.0f)), ImGuiChildFlags_Borders);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(kWarning, "HUNTER MODE: Click any open app window (or drag & drop a file/folder here). Esc to cancel.");
-    float rx = ImGui::GetWindowWidth() - sc(94.0f);
-    if (rx > sc(480.0f)) ImGui::SameLine(rx);
-    if (ImGui::Button("Cancel##Hunter", ImVec2(sc(76.0f), 0.0f))) hunter_active_ = false;
-    ImGui::EndChild();
-    ImGui::PopStyleColor(2);
-}
-
 void AppUI::draw_update_banner(float dt) {
     const ImVec4 acc = accent_color();
     float h = sc(38.0f) * std::clamp(update_banner_spring_.value, 0.0f, 1.0f);
@@ -2063,8 +1995,8 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
         return;
     }
 
-    const float card_h = settings_.compact_density ? sc(52.0f) : sc(60.0f);
-    const float card_gap = settings_.compact_density ? sc(6.0f) : sc(8.0f);
+    const float card_h = settings_.compact_density ? sc(54.0f) : sc(62.0f);
+    const float card_gap = settings_.compact_density ? sc(7.0f) : sc(9.0f);
     const float step_h = card_h + card_gap;
 
     if (scroll_to_selected_ && !selected_id_.empty()) {
@@ -2085,10 +2017,13 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
     const float card_w = std::max(sc(220.0f), ImGui::GetContentRegionAvail().x - sc(4.0f));
     const float font_h = ImGui::GetTextLineHeight();
     const float btn_h = sc(28.0f);
-    const float uninst_w = sc(78.0f);
-    const float force_w = sc(74.0f);
+    const float uninst_w = sc(92.0f);
+    const float force_w = sc(76.0f);
     const float btn_gap = sc(8.0f);
-    const bool show_inline_btns = (card_w >= sc(430.0f));
+    const bool show_inline_btns = (card_w >= sc(440.0f));
+
+    // Lock ItemSpacing.y == card_gap so ImGuiListClipper stride matches step_h to the exact pixel
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, card_gap));
 
     ImGuiListClipper clipper;
     clipper.Begin(static_cast<int>(filtered_indices_.size()), step_h);
@@ -2102,208 +2037,21 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
             ImVec2 cmin = ImGui::GetCursorScreenPos();
             ImVec2 cmax(cmin.x + card_w, cmin.y + card_h);
 
-            // Reserve card space and handle click/hover/context on card body
-            bool card_clicked = ImGui::InvisibleButton("##CardHit", ImVec2(card_w, card_h));
+            // Compute button coordinates first so card hit area NEVER overlaps the inline buttons
+            float right_edge = cmax.x - sc(12.0f);
+            float fx = right_edge - force_w;
+            float ux = fx - btn_gap - uninst_w;
+            float btn_y = std::floor(cmin.y + (card_h - btn_h) * 0.5f);
+            float hit_w = show_inline_btns ? std::max(sc(120.0f), (ux - cmin.x) - sc(6.0f)) : card_w;
+
+            // Submit card hit area strictly to the left of the inline buttons (zero input stealing!)
+            bool card_clicked = ImGui::InvisibleButton("##CardHit", ImVec2(hit_w, card_h));
             bool card_hov = ImGui::IsItemHovered();
+            ImVec2 next_row_cursor = ImGui::GetCursorScreenPos();
 
-            float& hover_t = row_hover_anim_[app.id];
-            hover_t = exp_decay(hover_t, (card_hov || is_selected || is_batch) ? 1.0f : 0.0f, 18.0f, dt);
-
-            ImVec4 bg_col = is_selected
-                ? kBgRowSel
-                : (is_batch ? ImVec4(acc.x, acc.y, acc.z, 0.14f) : lerp_color(kBgCard, kBgCardHov, hover_t));
-            ImVec4 bd_col = (is_selected || is_batch)
-                ? ImVec4(acc.x, acc.y, acc.z, 0.72f)
-                : lerp_color(kBorderSoft, kBorder, hover_t);
-
-            dl->AddRectFilled(cmin, cmax, color_to_u32(bg_col), 8.0f);
-            dl->AddRect(cmin, cmax, color_to_u32(bd_col), 8.0f, 0, 1.0f);
-
-            if (is_selected || is_batch) {
-                dl->AddRectFilled(
-                    ImVec2(cmin.x + 1.0f, cmin.y + sc(9.0f)),
-                    ImVec2(cmin.x + 4.0f, cmax.y - sc(9.0f)),
-                    color_to_u32(acc),
-                    2.0f
-                );
-            }
-
-            // Right-side badge + action buttons
-            const char* badge_text = "User App";
-            ImVec4 badge_col = kTextMuted;
-            if (is_batch) {
-                badge_text = "Batch";
-                badge_col = acc;
-            } else if (app.is_protected) {
-                badge_text = "Locked";
-                badge_col = kTextMuted;
-            } else if (!app.available_version.empty()) {
-                badge_text = "Update";
-                badge_col = acc;
-            } else if (app.is_orphan) {
-                badge_text = "Orphan";
-                badge_col = kWarning;
-            } else if (app.hive == RegHive::StoreAppX) {
-                badge_text = "Store App";
-                badge_col = kPurple;
-            } else if (app.hive == RegHive::GameLauncher) {
-                badge_text = "Game";
-                badge_col = kSuccess;
-            } else if (app.hive == RegHive::PackageManager) {
-                badge_text = "PkgMgr";
-                badge_col = kCyan;
-            } else if (app.hive == RegHive::Portable) {
-                badge_text = "Portable";
-                badge_col = kTextMuted;
-            } else if (app.is_system_component) {
-                badge_text = "System";
-                badge_col = kTextMuted;
-            }
-
-            ImVec2 badge_sz = calc_badge_size(badge_text);
-            float right_cursor = cmax.x - sc(12.0f);
-            bool action_clicked = false;
-
-            if (show_inline_btns) {
-                float btn_y = std::floor(cmin.y + (card_h - btn_h) * 0.5f);
-
-                // Coral-red Force button with trash icon
-                float fx = right_cursor - force_w;
-                bool can_force = !app.is_protected && app.hive != RegHive::StoreAppX;
-                ImVec2 saved_after_card = ImGui::GetCursorScreenPos();
-
-                ImGui::SetCursorScreenPos(ImVec2(fx, btn_y));
-                if (!can_force) ImGui::BeginDisabled();
-                bool f_click = ImGui::InvisibleButton("##CardForce", ImVec2(force_w, btn_h));
-                bool f_hov = ImGui::IsItemHovered();
-                if (!can_force) ImGui::EndDisabled();
-
-                ImVec4 f_bg = !can_force
-                    ? ImVec4(kDanger.x, kDanger.y, kDanger.z, 0.25f)
-                    : (f_hov ? ImVec4(0.95f, 0.39f, 0.42f, 1.0f) : ImVec4(0.90f, 0.33f, 0.36f, 0.96f));
-                dl->AddRectFilled(ImVec2(fx, btn_y), ImVec2(fx + force_w, btn_y + btn_h), color_to_u32(f_bg), 6.0f);
-                ImU32 f_fg = color_to_u32(can_force ? ImVec4(1.0f, 1.0f, 1.0f, 0.96f) : kTextMuted);
-                draw_vec_icon(dl, VecIcon::Trash, ImVec2(fx + sc(16.0f), btn_y + btn_h * 0.5f), 5.2f * dpi_scale_, f_fg);
-                ImVec2 fl_sz = ImGui::CalcTextSize("Force");
-                dl->AddText(ImVec2(fx + sc(26.0f), std::floor(btn_y + (btn_h - fl_sz.y) * 0.5f)), f_fg, "Force");
-
-                if (f_click && can_force) {
-                    action_clicked = true;
-                    request_force_remove(app);
-                }
-
-                // Sky-blue Uninstall button
-                float ux = fx - btn_gap - uninst_w;
-                bool can_uninst = !app.is_protected && app.hive != RegHive::Portable;
-                ImGui::SetCursorScreenPos(ImVec2(ux, btn_y));
-                if (!can_uninst) ImGui::BeginDisabled();
-                bool u_click = ImGui::InvisibleButton("##CardUninst", ImVec2(uninst_w, btn_h));
-                bool u_hov = ImGui::IsItemHovered();
-                if (!can_uninst) ImGui::EndDisabled();
-
-                ImVec4 u_bg = !can_uninst
-                    ? ImVec4(acc.x, acc.y, acc.z, 0.25f)
-                    : (u_hov ? accent_hover_color() : acc);
-                dl->AddRectFilled(ImVec2(ux, btn_y), ImVec2(ux + uninst_w, btn_y + btn_h), color_to_u32(u_bg), 6.0f);
-                ImU32 u_fg = color_to_u32(can_uninst ? kTextOnAccent : kTextMuted);
-                ImVec2 ul_sz = ImGui::CalcTextSize("Uninstall");
-                dl->AddText(ImVec2(std::floor(ux + (uninst_w - ul_sz.x) * 0.5f), std::floor(btn_y + (btn_h - ul_sz.y) * 0.5f)), u_fg, "Uninstall");
-
-                if (u_click && can_uninst) {
-                    action_clicked = true;
-                    request_uninstall(app, false);
-                }
-
-                ImGui::SetCursorScreenPos(saved_after_card);
-                right_cursor = ux - sc(12.0f);
-            }
-
-            // Category / Status pill badge
-            float bx = right_cursor - badge_sz.x;
-            float by = std::floor(cmin.y + (card_h - badge_sz.y) * 0.5f);
-            if (bx > cmin.x + sc(160.0f)) {
-                draw_pill_badge_at(dl, ImVec2(bx, by), badge_text, badge_col);
-                right_cursor = bx - sc(12.0f);
-            }
-
-            // Left App Icon
-            const float icon_sz = settings_.compact_density ? sc(26.0f) : sc(32.0f);
-            const float icon_x = cmin.x + sc(14.0f);
-            const float icon_y = std::floor(cmin.y + (card_h - icon_sz) * 0.5f);
-            ImTextureID app_tex = icons_ ? icons_->get_app_icon(app) : static_cast<ImTextureID>(0);
-            if (app_tex != static_cast<ImTextureID>(0)) {
-                dl->AddImage(app_tex, ImVec2(icon_x, icon_y), ImVec2(icon_x + icon_sz, icon_y + icon_sz));
-            }
-
-            // Center Text: Line 1 = Bold App Name, Line 2 = Size + Version + Installed Date
-            const float text_x = icon_x + icon_sz + sc(12.0f);
-            const float avail_text_w = std::max(40.0f, right_cursor - text_x);
-            const float line_gap = sc(2.0f);
-            const float block_h = font_h * 2.0f + line_gap;
-            const float line1_y = std::floor(cmin.y + (card_h - block_h) * 0.5f);
-            const float line2_y = line1_y + font_h + line_gap;
-
-            if (font_bold_) ImGui::PushFont(font_bold_);
-            draw_clipped_text(dl, text_x, line1_y, avail_text_w, color_to_u32(kTextPrimary), app.name);
-            if (font_bold_) ImGui::PopFont();
-
-            // Line 2 metadata: Size (tier-colored) + Version + Date
-            float mx = text_x;
-            if (!app.formatted_size.empty() && app.formatted_size != "-") {
-                ImVec4 sz_col = kTextMuted;
-                if (app.estimated_size_kb >= 10ULL * 1024ULL * 1024ULL) sz_col = kWarning;
-                else if (app.estimated_size_kb >= 1024ULL * 1024ULL) sz_col = kCyan;
-                ImVec2 ssz = ImGui::CalcTextSize(app.formatted_size.c_str());
-                if (mx + ssz.x <= text_x + avail_text_w) {
-                    dl->AddText(ImVec2(mx, line2_y), color_to_u32(sz_col), app.formatted_size.c_str());
-                    mx += ssz.x + sc(10.0f);
-                }
-            }
-
-            std::string meta_tail;
-            if (!app.version.empty()) {
-                meta_tail += "v" + app.version;
-            }
-            if (!app.formatted_date.empty() && app.formatted_date != "-") {
-                if (!meta_tail.empty()) meta_tail += "   ";
-                meta_tail += "installed " + app.formatted_date;
-            }
-            if (meta_tail.empty() && !app.publisher.empty()) {
-                meta_tail = app.publisher;
-            }
-            if (!meta_tail.empty() && mx < text_x + avail_text_w) {
-                draw_clipped_text(dl, mx, line2_y, (text_x + avail_text_w) - mx, color_to_u32(kTextMuted), meta_tail);
-            }
-
-            // Card click handling (select for Details Drawer, Ctrl+Click for Batch, Double-Click uninstall if enabled)
-            if (card_clicked && !action_clicked) {
-                if (ImGui::IsMouseDoubleClicked(0)) {
-                    if (settings_.double_click_uninstall) {
-                        request_uninstall(app, false);
-                    } else if (!is_selected) {
-                        has_hunter_portable_ = false;
-                        select_app_id(app.id);
-                        sync_note_buffer(app.id);
-                        start_signature_check(app);
-                    }
-                } else if (ImGui::GetIO().KeyCtrl) {
-                    if (app.is_protected) {
-                        push_toast(app.name + " is Protected (cannot batch-select).", kWarning);
-                    } else {
-                        app.selected_batch = !app.selected_batch;
-                    }
-                } else {
-                    has_hunter_portable_ = false;
-                    select_app_id(is_selected ? "" : app.id);
-                    if (!selected_id_.empty()) {
-                        sync_note_buffer(app.id);
-                        start_signature_check(app);
-                    }
-                }
-            }
-
+            // Context menu bound to ##CardHit
             if (ImGui::BeginPopupContextItem("##RowCtx")) {
-                has_hunter_portable_ = false;
+                has_dropped_app_ = false;
                 select_app_id(app.id);
                 sync_note_buffer(app.id);
                 start_signature_check(app);
@@ -2318,9 +2066,6 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
                 }
                 if (app.hive != RegHive::StoreAppX && ImGui::MenuItem("Force Removal (Deep Scan)", nullptr, false, !app.is_protected)) {
                     request_force_remove(app);
-                }
-                if (!app.available_version.empty() && ImGui::MenuItem(("Upgrade to " + app.available_version + " (WinGet)").c_str())) {
-                    start_winget_upgrade(app);
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem(app.is_protected ? "Unprotect App" : "Protect / Lock App")) {
@@ -2349,19 +2094,239 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
                 ImGui::EndPopup();
             }
 
-            ImGui::Dummy(ImVec2(0.0f, card_gap));
+            // Submit inline Uninstall & Force buttons in their own non-overlapping rects
+            bool u_click = false, u_hov = false, u_held = false;
+            bool f_click = false, f_hov = false, f_held = false;
+            bool can_uninst = !app.is_protected && app.hive != RegHive::Portable;
+            bool can_force = !app.is_protected && app.hive != RegHive::StoreAppX;
+
+            if (show_inline_btns) {
+                ImGui::SetCursorScreenPos(ImVec2(ux, btn_y));
+                u_click = ImGui::InvisibleButton("##CardUninst", ImVec2(uninst_w, btn_h));
+                u_hov = ImGui::IsItemHovered();
+                u_held = ImGui::IsItemActive();
+                if (u_hov) {
+                    if (can_uninst) {
+                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    } else {
+                        ImGui::SetTooltip("%s", app.is_protected ? "Protected app (unlock in Details)" : "Portable app (use Force)");
+                    }
+                }
+
+                ImGui::SetCursorScreenPos(ImVec2(fx, btn_y));
+                f_click = ImGui::InvisibleButton("##CardForce", ImVec2(force_w, btn_h));
+                f_hov = ImGui::IsItemHovered();
+                f_held = ImGui::IsItemActive();
+                if (f_hov) {
+                    if (can_force) {
+                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    } else {
+                        ImGui::SetTooltip("%s", app.is_protected ? "Protected app (unlock in Details)" : "Store App (use Uninstall)");
+                    }
+                }
+            }
+
+            // Restore cursor cleanly for the next card row
+            ImGui::SetCursorScreenPos(next_row_cursor);
+
+            // Smooth card background & border
+            float& hover_t = row_hover_anim_[app.id];
+            hover_t = exp_decay(hover_t, (card_hov || u_hov || f_hov || is_selected || is_batch) ? 1.0f : 0.0f, 18.0f, dt);
+
+            ImVec4 bg_col = is_selected
+                ? kBgRowSel
+                : (is_batch ? ImVec4(acc.x, acc.y, acc.z, 0.14f) : lerp_color(kBgCard, kBgCardHov, hover_t));
+            ImVec4 bd_col = (is_selected || is_batch)
+                ? ImVec4(acc.x, acc.y, acc.z, 0.72f)
+                : lerp_color(kBorderSoft, kBorder, hover_t);
+
+            dl->AddRectFilled(cmin, cmax, color_to_u32(bg_col), 8.0f);
+            dl->AddRect(cmin, cmax, color_to_u32(bd_col), 8.0f, 0, 1.0f);
+
+            if (is_selected || is_batch) {
+                dl->AddRectFilled(
+                    ImVec2(cmin.x + 1.0f, cmin.y + sc(9.0f)),
+                    ImVec2(cmin.x + 4.0f, cmax.y - sc(9.0f)),
+                    color_to_u32(acc),
+                    2.0f
+                );
+            }
+
+            // Draw inline Uninstall & Force buttons (matching v1.3.6 preview with crisp trash icons on both)
+            float right_cursor = right_edge;
+            if (show_inline_btns) {
+                ImVec4 u_bg = !can_uninst
+                    ? ImVec4(acc.x, acc.y, acc.z, 0.22f)
+                    : (u_held ? ImVec4(acc.x * 0.88f, acc.y * 0.88f, acc.z * 0.88f, 1.0f) : (u_hov ? accent_hover_color() : acc));
+                dl->AddRectFilled(ImVec2(ux, btn_y), ImVec2(ux + uninst_w, btn_y + btn_h), color_to_u32(u_bg), 6.0f);
+                ImU32 u_fg = color_to_u32(can_uninst ? kTextOnAccent : kTextMuted);
+                draw_vec_icon(dl, VecIcon::Trash, ImVec2(ux + sc(15.0f), btn_y + btn_h * 0.5f), 5.0f * dpi_scale_, u_fg);
+                ImVec2 ul_sz = ImGui::CalcTextSize("Uninstall");
+                dl->AddText(ImVec2(ux + sc(25.0f), std::floor(btn_y + (btn_h - ul_sz.y) * 0.5f)), u_fg, "Uninstall");
+
+                ImVec4 f_bg = !can_force
+                    ? ImVec4(kDanger.x, kDanger.y, kDanger.z, 0.22f)
+                    : (f_held ? ImVec4(0.82f, 0.27f, 0.30f, 1.0f) : (f_hov ? ImVec4(0.96f, 0.41f, 0.44f, 1.0f) : ImVec4(0.90f, 0.34f, 0.37f, 0.96f)));
+                dl->AddRectFilled(ImVec2(fx, btn_y), ImVec2(fx + force_w, btn_y + btn_h), color_to_u32(f_bg), 6.0f);
+                ImU32 f_fg = color_to_u32(can_force ? kTextOnAccent : kTextMuted);
+                draw_vec_icon(dl, VecIcon::Trash, ImVec2(fx + sc(15.0f), btn_y + btn_h * 0.5f), 5.0f * dpi_scale_, f_fg);
+                ImVec2 fl_sz = ImGui::CalcTextSize("Force");
+                dl->AddText(ImVec2(fx + sc(25.0f), std::floor(btn_y + (btn_h - fl_sz.y) * 0.5f)), f_fg, "Force");
+
+                right_cursor = ux - sc(12.0f);
+            }
+
+            // Category / Status pill badge
+            const char* badge_text = "User App";
+            ImVec4 badge_col = kTextMuted;
+            if (is_batch) {
+                badge_text = "Batch";
+                badge_col = acc;
+            } else if (app.is_protected) {
+                badge_text = "Locked";
+                badge_col = kTextMuted;
+            } else if (app.is_orphan) {
+                badge_text = "Orphan";
+                badge_col = kWarning;
+            } else if (app.hive == RegHive::StoreAppX) {
+                badge_text = "Store App";
+                badge_col = kPurple;
+            } else if (app.hive == RegHive::GameLauncher) {
+                badge_text = "Game";
+                badge_col = kSuccess;
+            } else if (app.hive == RegHive::PackageManager) {
+                badge_text = "PkgMgr";
+                badge_col = kCyan;
+            } else if (app.hive == RegHive::Portable) {
+                badge_text = "Portable";
+                badge_col = kTextMuted;
+            } else if (app.is_system_component) {
+                badge_text = "System";
+                badge_col = kTextMuted;
+            }
+
+            ImVec2 badge_sz = calc_badge_size(badge_text);
+            float bx = right_cursor - badge_sz.x;
+            float by = std::floor(cmin.y + (card_h - badge_sz.y) * 0.5f);
+            if (bx > cmin.x + sc(160.0f)) {
+                draw_pill_badge_at(dl, ImVec2(bx, by), badge_text, badge_col);
+                right_cursor = bx - sc(12.0f);
+            }
+
+            // Left App Icon
+            const float icon_sz = settings_.compact_density ? sc(26.0f) : sc(32.0f);
+            const float icon_x = cmin.x + sc(14.0f);
+            const float icon_y = std::floor(cmin.y + (card_h - icon_sz) * 0.5f);
+            ImTextureID app_tex = icons_ ? icons_->get_app_icon(app) : static_cast<ImTextureID>(0);
+            if (app_tex != static_cast<ImTextureID>(0)) {
+                dl->AddImage(app_tex, ImVec2(icon_x, icon_y), ImVec2(icon_x + icon_sz, icon_y + icon_sz));
+            }
+
+            // Center Text: Line 1 = Bold App Name, Line 2 = Size · Version · installed Date
+            const float text_x = icon_x + icon_sz + sc(12.0f);
+            const float avail_text_w = std::max(40.0f, right_cursor - text_x);
+            const float line_gap = sc(2.0f);
+            const float block_h = font_h * 2.0f + line_gap;
+            const float line1_y = std::floor(cmin.y + (card_h - block_h) * 0.5f);
+            const float line2_y = line1_y + font_h + line_gap;
+            const float dot_y = line2_y + font_h * 0.52f;
+
+            if (font_bold_) ImGui::PushFont(font_bold_);
+            draw_clipped_text(dl, text_x, line1_y, avail_text_w, color_to_u32(kTextPrimary), app.name);
+            if (font_bold_) ImGui::PopFont();
+
+            float mx = text_x;
+            float max_x = text_x + avail_text_w;
+            bool drew_meta = false;
+
+            auto draw_meta_dot = [&]() {
+                if (!drew_meta) return;
+                if (mx + sc(14.0f) < max_x) {
+                    dl->AddCircleFilled(ImVec2(mx + sc(6.0f), dot_y), 1.5f * dpi_scale_, color_to_u32(kTextDim));
+                    mx += sc(13.0f);
+                }
+            };
+
+            if (!app.formatted_size.empty() && app.formatted_size != "-") {
+                ImVec4 sz_col = kTextMuted;
+                if (app.estimated_size_kb >= 10ULL * 1024ULL * 1024ULL) sz_col = kWarning;
+                else if (app.estimated_size_kb >= 1024ULL * 1024ULL) sz_col = kCyan;
+                ImVec2 ssz = ImGui::CalcTextSize(app.formatted_size.c_str());
+                if (mx + ssz.x <= max_x) {
+                    dl->AddText(ImVec2(mx, line2_y), color_to_u32(sz_col), app.formatted_size.c_str());
+                    mx += ssz.x;
+                    drew_meta = true;
+                }
+            }
+
+            if (!app.version.empty() && mx + sc(24.0f) < max_x) {
+                draw_meta_dot();
+                std::string ver_s = "v" + app.version;
+                ImVec2 vsz = ImGui::CalcTextSize(ver_s.c_str());
+                if (mx + vsz.x <= max_x) {
+                    dl->AddText(ImVec2(mx, line2_y), color_to_u32(kTextMuted), ver_s.c_str());
+                    mx += vsz.x;
+                    drew_meta = true;
+                } else {
+                    draw_clipped_text(dl, mx, line2_y, max_x - mx, color_to_u32(kTextMuted), ver_s);
+                    mx = max_x;
+                    drew_meta = true;
+                }
+            }
+
+            if (!app.formatted_date.empty() && app.formatted_date != "-" && mx + sc(40.0f) < max_x) {
+                draw_meta_dot();
+                std::string date_s = "installed " + app.formatted_date;
+                draw_clipped_text(dl, mx, line2_y, max_x - mx, color_to_u32(kTextMuted), date_s);
+                drew_meta = true;
+            } else if (!drew_meta && !app.publisher.empty()) {
+                draw_clipped_text(dl, mx, line2_y, max_x - mx, color_to_u32(kTextMuted), app.publisher);
+            }
+
+            // Trigger inline button or card click actions cleanly
+            if (u_click && can_uninst) {
+                request_uninstall(app, false);
+            } else if (f_click && can_force) {
+                request_force_remove(app);
+            } else if (card_clicked) {
+                if (ImGui::IsMouseDoubleClicked(0)) {
+                    if (settings_.double_click_uninstall) {
+                        request_uninstall(app, false);
+                    } else if (!is_selected) {
+                        has_dropped_app_ = false;
+                        select_app_id(app.id);
+                        sync_note_buffer(app.id);
+                        start_signature_check(app);
+                    }
+                } else if (ImGui::GetIO().KeyCtrl) {
+                    if (app.is_protected) {
+                        push_toast(app.name + " is Protected (cannot batch-select).", kWarning);
+                    } else {
+                        app.selected_batch = !app.selected_batch;
+                    }
+                } else {
+                    has_dropped_app_ = false;
+                    select_app_id(is_selected ? "" : app.id);
+                    if (!selected_id_.empty()) {
+                        sync_note_buffer(app.id);
+                        start_signature_check(app);
+                    }
+                }
+            }
+
             ImGui::PopID();
         }
     }
 
+    ImGui::PopStyleVar();
     ImGui::EndChild();
 }
 
 void AppUI::draw_details_drawer(float drawer_width, float full_drawer_width, float bottom_reserve) {
     const std::string& active_id = selected_id_.empty() ? last_selected_id_ : selected_id_;
     InstalledApp* sel = nullptr;
-    if (has_hunter_portable_ && hunter_portable_app_.id == active_id) {
-        sel = &hunter_portable_app_;
+    if (has_dropped_app_ && dropped_app_.id == active_id) {
+        sel = &dropped_app_;
     } else if (!active_id.empty()) {
         for (auto& a : apps_) {
             if (a.id == active_id) {
@@ -2440,7 +2405,7 @@ void AppUI::draw_details_drawer(float drawer_width, float full_drawer_width, flo
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.08f));
     if (ImGui::Button("x##CloseDrawer", ImVec2(close_sz, close_sz))) {
         select_app_id("");
-        has_hunter_portable_ = false;
+        has_dropped_app_ = false;
     }
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar();
@@ -2505,20 +2470,8 @@ void AppUI::draw_details_drawer(float drawer_width, float full_drawer_width, flo
     const float w_col2 = std::floor((content_w - gap * 2.0f) * 0.36f);
     const float w_col3 = std::max(1.0f, content_w - w_col1 - w_col2 - gap * 2.0f);
 
-    if (!sel->available_version.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kSuccess.x, kSuccess.y, kSuccess.z, 0.16f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(kSuccess.x, kSuccess.y, kSuccess.z, 0.28f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(kSuccess.x, kSuccess.y, kSuccess.z, 0.65f));
-        ImGui::PushStyleColor(ImGuiCol_Text, kSuccess);
-        std::string up_lbl = "Upgrade to " + sel->available_version + " (WinGet)";
-        if (ImGui::Button(up_lbl.c_str(), ImVec2(content_w, 29.0f))) {
-            start_winget_upgrade(*sel);
-        }
-        ImGui::PopStyleColor(4);
-    }
-
     // 2x3 Action Grid
-    bool can_uninstall = !sel->is_protected && !has_hunter_portable_ && sel->hive != RegHive::Portable;
+    bool can_uninstall = !sel->is_protected && !has_dropped_app_ && sel->hive != RegHive::Portable;
     if (!can_uninstall) ImGui::BeginDisabled();
     ImGui::PushStyleColor(ImGuiCol_Button, acc);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accent_hover_color());
@@ -2550,14 +2503,14 @@ void AppUI::draw_details_drawer(float drawer_width, float full_drawer_width, flo
     }
     if (sel->hive == RegHive::StoreAppX) ImGui::EndDisabled();
 
-    if (has_hunter_portable_) ImGui::BeginDisabled();
+    if (has_dropped_app_) ImGui::BeginDisabled();
     if (ImGui::Button(sel->is_protected ? "Unlock App" : "Protect App", ImVec2(w_col1, 29.0f))) {
         toggle_app_protected(*sel);
     }
-    if (has_hunter_portable_) ImGui::EndDisabled();
+    if (has_dropped_app_) ImGui::EndDisabled();
 
     ImGui::SameLine(0.0f, gap);
-    bool can_winget = !sel->is_protected && !has_hunter_portable_ && sel->hive != RegHive::Portable;
+    bool can_winget = !sel->is_protected && !has_dropped_app_ && sel->hive != RegHive::Portable;
     if (!can_winget) ImGui::BeginDisabled();
     if (ImGui::Button("WinGet Remove", ImVec2(w_col2, 29.0f))) {
         request_winget_uninstall(*sel);
@@ -2639,8 +2592,8 @@ void AppUI::draw_details_drawer(float drawer_width, float full_drawer_width, flo
         ImGui::TextUnformatted(sel->full_reg_path().c_str());
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
-        bool can_reg = (sel->hive != RegHive::StoreAppX && sel->hive != RegHive::GameLauncher && sel->hive != RegHive::PackageManager && sel->hive != RegHive::Portable && !has_hunter_portable_);
-        if (can_reg && ImGui::Button("Open in Regedit", ImVec2(130.0f, 26.0f))) {
+        bool can_reg = (sel->hive != RegHive::StoreAppX && sel->hive != RegHive::GameLauncher && sel->hive != RegHive::PackageManager && sel->hive != RegHive::Portable && !has_dropped_app_);
+        if (can_reg && ImGui::Button("Open in Regedit", ImVec2(sc(130.0f), sc(26.0f)))) {
             open_in_regedit(sel->full_reg_path());
         }
         ImGui::TreePop();
@@ -2674,15 +2627,15 @@ void AppUI::draw_batch_bar(float batch_bar_height) {
     ImGui::SameLine(0.0f, 16.0f);
     if (ImGui::Checkbox("Quiet mode (try silent flags)", &settings_.quiet_batch)) persist_settings();
 
-    float right_x = ImGui::GetWindowWidth() - 246.0f;
-    if (right_x > 340.0f) ImGui::SameLine(right_x);
+    float right_x = ImGui::GetWindowWidth() - sc(246.0f);
+    if (right_x > sc(340.0f)) ImGui::SameLine(right_x);
 
     ImGui::PushStyleColor(ImGuiCol_Button, kDanger);
-    if (ImGui::Button("Uninstall Selected", ImVec2(142.0f, 26.0f))) start_batch_uninstall();
+    if (ImGui::Button("Uninstall Selected", ImVec2(sc(142.0f), sc(26.0f)))) start_batch_uninstall();
     ImGui::PopStyleColor();
 
     ImGui::SameLine();
-    if (ImGui::Button("Clear", ImVec2(76.0f, 26.0f))) {
+    if (ImGui::Button("Clear", ImVec2(sc(76.0f), sc(26.0f)))) {
         for (auto& a : apps_) a.selected_batch = false;
     }
 
@@ -3177,18 +3130,24 @@ void AppUI::draw_junk_view(float dt, float bottom_reserve) {
     ImGui::PushStyleColor(ImGuiCol_Text, kTextOnAccent);
     if (is_scanning_junk_ || is_cleaning_items_) {
         ImGui::BeginDisabled();
-        ImGui::Button(is_cleaning_items_ ? "Cleaning..." : "Scanning...", ImVec2(sc(140.0f), sc(28.0f)));
+        ImGui::Button(is_cleaning_items_ ? "Cleaning..." : "Scanning...", ImVec2(sc(168.0f), sc(28.0f)));
         ImGui::EndDisabled();
-    } else if (ImGui::Button("Scan Junk Now", ImVec2(sc(140.0f), sc(28.0f)))) {
+    } else if (ImGui::Button("Scan Junk & Registry", ImVec2(sc(168.0f), sc(28.0f)))) {
         start_junk_scan();
     }
     ImGui::PopStyleColor(3);
 
-    ImGui::SameLine();
     int sel_count = 0;
-    for (const auto& j : junk_items_) if (j.selected) ++sel_count;
+    int file_count = 0;
+    int reg_count = 0;
+    for (const auto& j : junk_items_) {
+        if (j.selected) ++sel_count;
+        if (j.kind == JunkKind::BrokenRegKey || j.kind == JunkKind::BrokenRegValue) ++reg_count;
+        else ++file_count;
+    }
 
     if (!is_scanning_junk_ && sel_count > 0) {
+        ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, kDanger);
         char btn_lbl[48];
         std::snprintf(btn_lbl, sizeof(btn_lbl), "Clean Selected (%d)", sel_count);
@@ -3198,28 +3157,66 @@ void AppUI::draw_junk_view(float dt, float bottom_reserve) {
         }
         if (is_cleaning_items_) ImGui::EndDisabled();
         ImGui::PopStyleColor();
-        ImGui::SameLine();
     }
 
+    ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(kTextMuted, "Finds empty folders in Program Files / AppData and dead .lnk shortcuts.");
+    ImGui::TextColored(kTextMuted, "Empty folders, dead shortcuts, broken App Paths, missing SharedDLLs & stale MuiCache (auto .reg backup).");
+
+    if (!is_scanning_junk_ && !junk_items_.empty()) {
+        ImGui::Spacing();
+        auto sub_btn = [&](const char* lbl, int idx) {
+            bool act = (junk_filter_subtab_ == idx);
+            ImGui::PushStyleColor(ImGuiCol_Button, act ? acc : kBgControl);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, act ? accent_hover_color() : kBgControlHov);
+            ImGui::PushStyleColor(ImGuiCol_Text, act ? kTextOnAccent : kTextMuted);
+            if (ImGui::Button(lbl, ImVec2(0.0f, sc(24.0f)))) junk_filter_subtab_ = idx;
+            ImGui::PopStyleColor(3);
+        };
+        char all_lbl[32], fl_lbl[36], rg_lbl[32];
+        std::snprintf(all_lbl, sizeof(all_lbl), "All (%zu)", junk_items_.size());
+        std::snprintf(fl_lbl, sizeof(fl_lbl), "Files & Links (%d)", file_count);
+        std::snprintf(rg_lbl, sizeof(rg_lbl), "Registry (%d)", reg_count);
+        sub_btn(all_lbl, 0);
+        ImGui::SameLine(0.0f, sc(6.0f));
+        sub_btn(fl_lbl, 1);
+        ImGui::SameLine(0.0f, sc(6.0f));
+        sub_btn(rg_lbl, 2);
+
+        ImGui::SameLine(0.0f, sc(16.0f));
+        if (ImGui::Button("Select All", ImVec2(sc(76.0f), sc(24.0f)))) {
+            for (auto& j : junk_items_) j.selected = true;
+        }
+        ImGui::SameLine(0.0f, sc(4.0f));
+        if (ImGui::Button("None", ImVec2(sc(58.0f), sc(24.0f)))) {
+            for (auto& j : junk_items_) j.selected = false;
+        }
+    }
+
     ImGui::Spacing();
 
     if (is_scanning_junk_) {
         float target = junk_progress_.fraction.load();
         junk_bar_anim_ = exp_decay(junk_bar_anim_, target, 12.0f, dt);
         ImGui::ProgressBar(junk_bar_anim_, ImVec2(-1.0f, sc(18.0f)));
+        ImGui::TextColored(kTextMuted, "Scanning folders, shortcuts & Windows registry... (%d found)", junk_progress_.found_count.load());
         if (ImGui::Button("Cancel Scan")) junk_progress_.cancel.store(true);
     } else {
         std::vector<int> vis;
         vis.reserve(junk_items_.size());
         for (int i = 0; i < static_cast<int>(junk_items_.size()); ++i) {
-            if (search_buf_[0] == '\0' || icontains(junk_items_[i].path, search_buf_) || icontains(junk_items_[i].detail, search_buf_)) {
+            const auto& item = junk_items_[i];
+            bool is_reg = (item.kind == JunkKind::BrokenRegKey || item.kind == JunkKind::BrokenRegValue);
+            if (junk_filter_subtab_ == 1 && is_reg) continue;
+            if (junk_filter_subtab_ == 2 && !is_reg) continue;
+            if (search_buf_[0] == '\0' || icontains(item.path, search_buf_) || icontains(item.detail, search_buf_)) {
                 vis.push_back(i);
             }
         }
         if (vis.empty()) {
-            ImGui::TextColored(kTextMuted, junk_items_.empty() ? "Click 'Scan Junk Now' to detect empty folders and broken shortcuts." : "No junk items match your filter.");
+            ImGui::TextColored(kTextMuted, junk_items_.empty()
+                ? "Click 'Scan Junk & Registry' to find empty folders, dead shortcuts, and safe broken registry entries."
+                : "No junk or registry items match your filter.");
             ImGui::EndChild();
             return;
         }
@@ -3227,9 +3224,9 @@ void AppUI::draw_junk_view(float dt, float bottom_reserve) {
         if (ImGui::BeginTable("##JunkTable", 4, flags)) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("##Sel",  ImGuiTableColumnFlags_WidthFixed, sc(28.0f));
-            ImGui::TableSetupColumn("Type",   ImGuiTableColumnFlags_WidthFixed, sc(96.0f));
-            ImGui::TableSetupColumn("Path",   ImGuiTableColumnFlags_WidthStretch, 0.62f);
-            ImGui::TableSetupColumn("Detail", ImGuiTableColumnFlags_WidthStretch, 0.38f);
+            ImGui::TableSetupColumn("Type",   ImGuiTableColumnFlags_WidthFixed, sc(98.0f));
+            ImGui::TableSetupColumn("Path",   ImGuiTableColumnFlags_WidthStretch, 0.60f);
+            ImGui::TableSetupColumn("Detail", ImGuiTableColumnFlags_WidthStretch, 0.40f);
             ImGui::TableHeadersRow();
 
             ImGuiListClipper clipper;
@@ -3246,8 +3243,15 @@ void AppUI::draw_junk_view(float dt, float bottom_reserve) {
 
                     ImGui::TableNextColumn();
                     ImGui::AlignTextToFramePadding();
-                    bool is_dir = (item.kind == JunkKind::EmptyDirectory);
-                    ImGui::TextColored(is_dir ? acc : kWarning, "%s", is_dir ? "[EMPTY DIR]" : "[DEAD LNK]");
+                    const char* tag = "[EMPTY DIR]";
+                    ImVec4 tag_col = acc;
+                    switch (item.kind) {
+                        case JunkKind::EmptyDirectory: tag = "[EMPTY DIR]"; tag_col = acc;      break;
+                        case JunkKind::DeadShortcut:   tag = "[DEAD LNK]";  tag_col = kWarning; break;
+                        case JunkKind::BrokenRegKey:   tag = "[REG KEY]";   tag_col = kPurple;  break;
+                        case JunkKind::BrokenRegValue: tag = "[REG VAL]";   tag_col = kCyan;    break;
+                    }
+                    ImGui::TextColored(tag_col, "%s", tag);
 
                     ImGui::TableNextColumn();
                     ImGui::AlignTextToFramePadding();
@@ -3364,15 +3368,10 @@ void AppUI::draw_status_bar() {
 
     char left_buf[160]{};
     ImVec4 left_col = kTextMuted;
-    if (hunter_active_) {
-        std::snprintf(left_buf, sizeof(left_buf), "Hunter Mode: click any open window to target...");
-        left_col = kWarning;
-    } else if (is_refreshing_) {
+    if (is_refreshing_) {
         std::snprintf(left_buf, sizeof(left_buf), "Scanning installed apps & packages...");
         left_col = accent_color();
-    } else if (is_checking_winget_) {
-        std::snprintf(left_buf, sizeof(left_buf), "Querying WinGet updates...");
-        left_col = accent_color();
+
     } else if (is_cleaning_items_) {
         std::snprintf(left_buf, sizeof(left_buf), "Cleaning selected items...");
         left_col = kWarning;
@@ -3461,7 +3460,7 @@ void AppUI::draw_proc_blocker_modal() {
         };
 
         ImGui::PushStyleColor(ImGuiCol_Button, kDanger);
-        if (ImGui::Button("Kill & Continue", ImVec2(140.0f, 28.0f))) {
+        if (ImGui::Button("Kill & Continue", ImVec2(sc(140.0f), sc(28.0f)))) {
             std::vector<DWORD> pids;
             for (const auto& p : blocking_procs_) pids.push_back(p.pid);
             int killed = kill_processes(pids);
@@ -3471,9 +3470,9 @@ void AppUI::draw_proc_blocker_modal() {
         ImGui::PopStyleColor();
 
         ImGui::SameLine();
-        if (ImGui::Button("Continue Anyway", ImVec2(130.0f, 28.0f))) proceed();
+        if (ImGui::Button("Continue Anyway", ImVec2(sc(130.0f), sc(28.0f)))) proceed();
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(80.0f, 28.0f))) {
+        if (ImGui::Button("Cancel", ImVec2(sc(80.0f), sc(28.0f)))) {
             proc_blocker_open_ = false;
             pending_action_kind_ = PendingActionKind::None;
             ImGui::CloseCurrentPopup();
@@ -3503,7 +3502,7 @@ void AppUI::draw_reboot_queue_modal() {
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Button, kWarning);
         ImGui::PushStyleColor(ImGuiCol_Text, kTextOnAccent);
-        if (ImGui::Button("Queue for Reboot (Admin)", ImVec2(180.0f, 28.0f))) {
+        if (ImGui::Button("Queue for Reboot (Admin)", ImVec2(sc(180.0f), sc(28.0f)))) {
             int q = queue_delete_on_reboot(locked_delete_paths_);
             if (q > 0) {
                 push_toast("Queued " + std::to_string(q) + " locked path(s) to delete on reboot.", kSuccess);
@@ -3519,7 +3518,7 @@ void AppUI::draw_reboot_queue_modal() {
         ImGui::PopStyleColor(2);
 
         ImGui::SameLine();
-        if (ImGui::Button("Skip", ImVec2(80.0f, 28.0f))) {
+        if (ImGui::Button("Skip", ImVec2(sc(80.0f), sc(28.0f)))) {
             locked_delete_paths_.clear();
             reboot_modal_open_ = false;
             ImGui::CloseCurrentPopup();
@@ -3686,7 +3685,7 @@ void AppUI::draw_settings_modal() {
             bool active = (settings_.accent_preset == i);
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kAccentPresets[i].x, kAccentPresets[i].y, kAccentPresets[i].z, active ? 0.90f : 0.25f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kAccentPresets[i]);
-            if (ImGui::Button(kAccentNames[i], ImVec2(82.0f, 25.0f))) {
+            if (ImGui::Button(kAccentNames[i], ImVec2(sc(82.0f), sc(25.0f)))) {
                 settings_.accent_preset = i;
                 changed = true;
             }
@@ -3697,10 +3696,10 @@ void AppUI::draw_settings_modal() {
         ImGui::Separator();
         ImGui::Spacing();
         ImGui::TextColored(kTextPrimary, "Custom Portable App Folders");
-        ImGui::SetNextItemWidth(360.0f);
+        ImGui::SetNextItemWidth(sc(360.0f));
         ImGui::InputTextWithHint("##CustomDir", "Example: D:\\MyPortableApps", custom_dir_buf_, sizeof(custom_dir_buf_));
         ImGui::SameLine();
-        if (ImGui::Button("Add", ImVec2(66.0f, 0.0f)) && custom_dir_buf_[0] != '\0') {
+        if (ImGui::Button("Add", ImVec2(sc(66.0f), 0.0f)) && custom_dir_buf_[0] != '\0') {
             std::string dir(custom_dir_buf_);
             if (std::find(settings_.custom_portable_dirs.begin(), settings_.custom_portable_dirs.end(), dir) == settings_.custom_portable_dirs.end()) {
                 settings_.custom_portable_dirs.push_back(dir);
@@ -3710,11 +3709,11 @@ void AppUI::draw_settings_modal() {
             }
         }
 
-        ImGui::BeginChild("##PortDirs", ImVec2(0.0f, 84.0f), ImGuiChildFlags_Borders);
+        ImGui::BeginChild("##PortDirs", ImVec2(0.0f, sc(84.0f)), ImGuiChildFlags_Borders);
         int remove_dir = -1;
         for (size_t i = 0; i < settings_.custom_portable_dirs.size(); ++i) {
             ImGui::PushID(static_cast<int>(i));
-            if (ImGui::Button("x", ImVec2(22.0f, 0.0f))) remove_dir = static_cast<int>(i);
+            if (ImGui::Button("x", ImVec2(sc(22.0f), 0.0f))) remove_dir = static_cast<int>(i);
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(settings_.custom_portable_dirs[i].c_str());
@@ -3737,7 +3736,7 @@ void AppUI::draw_settings_modal() {
         }
 
         ImGui::Spacing();
-        if (ImGui::Button("Clear Icon & Size Cache", ImVec2(176.0f, 28.0f))) {
+        if (ImGui::Button("Clear Icon & Size Cache", ImVec2(sc(176.0f), sc(28.0f)))) {
             size_scanner_.stop();
             clear_disk_caches();
             if (icons_) icons_->clear_entries();
@@ -3745,7 +3744,7 @@ void AppUI::draw_settings_modal() {
             push_toast("Cleared icon & size disk caches. Rescanning...", kSuccess);
         }
         ImGui::SameLine();
-        if (ImGui::Button("Close", ImVec2(90.0f, 28.0f))) {
+        if (ImGui::Button("Close", ImVec2(sc(90.0f), sc(28.0f)))) {
             settings_modal_open_ = false;
             ImGui::CloseCurrentPopup();
         }
@@ -3756,47 +3755,97 @@ void AppUI::draw_settings_modal() {
 void AppUI::draw_about_modal() {
     if (about_modal_open_) ImGui::OpenPopup("About UninstallBai");
 
+    const ImVec4 acc = accent_color();
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(sc(490.0f), sc(380.0f)), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(sc(520.0f), sc(410.0f)), ImGuiCond_Appearing);
 
     if (ImGui::BeginPopupModal("About UninstallBai", &about_modal_open_, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse)) {
-        ImVec2 emb_pos = ImGui::GetCursorScreenPos();
-        ImTextureID brand_tex = icons_ ? icons_->brand_icon() : static_cast<ImTextureID>(0);
-        if (brand_tex != static_cast<ImTextureID>(0)) {
-            ImGui::GetWindowDrawList()->AddImage(brand_tex, emb_pos, ImVec2(emb_pos.x + 44.0f, emb_pos.y + 44.0f));
-        } else {
-            draw_app_emblem(ImGui::GetWindowDrawList(), emb_pos, 44.0f, accent_color());
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+
+        // Top hero header card
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, kBgCard);
+        ImGui::PushStyleColor(ImGuiCol_Border, kBorderSoft);
+        ImGui::BeginChild("##AboutHero", ImVec2(0.0f, sc(82.0f)), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+        {
+            const float icon_sz = sc(52.0f);
+            ImVec2 emb_pos = ImGui::GetCursorScreenPos();
+            emb_pos.y += sc(4.0f);
+            ImTextureID brand_tex = icons_ ? icons_->brand_icon() : static_cast<ImTextureID>(0);
+            if (brand_tex != static_cast<ImTextureID>(0)) {
+                ImGui::GetWindowDrawList()->AddImage(brand_tex, emb_pos, ImVec2(emb_pos.x + icon_sz, emb_pos.y + icon_sz));
+            } else {
+                draw_app_emblem(ImGui::GetWindowDrawList(), emb_pos, icon_sz, acc);
+            }
+            ImGui::Dummy(ImVec2(icon_sz, icon_sz + sc(6.0f)));
+
+            ImGui::SameLine(0.0f, sc(14.0f));
+            ImGui::BeginGroup();
+            if (font_title_) ImGui::PushFont(font_title_);
+            ImGui::TextColored(kTextPrimary, "UninstallBai");
+            if (font_title_) ImGui::PopFont();
+
+            ImDrawList* hdl = ImGui::GetWindowDrawList();
+            char ver_txt[32];
+            std::snprintf(ver_txt, sizeof(ver_txt), "v%s", kAppVersion);
+            ImVec2 vp0 = ImGui::GetCursorScreenPos();
+            ImVec2 vsz = calc_badge_size(ver_txt);
+            draw_pill_badge_at(hdl, vp0, ver_txt, acc);
+            ImVec2 ap0(vp0.x + vsz.x + sc(6.0f), vp0.y);
+            ImVec2 asz = calc_badge_size("Windows x64 Native");
+            draw_pill_badge_at(hdl, ap0, "Windows x64 Native", kTextMuted);
+            ImGui::Dummy(ImVec2(vsz.x + asz.x + sc(6.0f), vsz.y + sc(2.0f)));
+
+            ImGui::TextColored(kTextMuted, "Built by leebayouk  -  C++20 / Win32 / Direct3D 11");
+            ImGui::EndGroup();
         }
-        ImGui::Dummy(ImVec2(44.0f, 44.0f));
-
-        ImGui::SameLine(0.0f, 12.0f);
-        ImGui::BeginGroup();
-        if (font_bold_) ImGui::PushFont(font_bold_);
-        ImGui::TextColored(kTextPrimary, "UninstallBai");
-        if (font_bold_) ImGui::PopFont();
-        ImGui::TextColored(accent_color(), "Version %s  (Windows x64 Native)", kAppVersion);
-        ImGui::TextColored(kTextMuted, "Developed by leebayouk");
-        ImGui::EndGroup();
+        ImGui::EndChild();
+        ImGui::PopStyleColor(2);
 
         ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
         ImGui::TextWrapped(
-            "UninstallBai is a lightweight, portable Windows uninstaller and cleanup suite "
-            "built for speed, safety, and zero runtime bloat."
+            "Lightweight, portable Windows uninstaller and cleanup suite built for speed, "
+            "boundary-safe residual removal, and zero runtime bloat."
         );
-
         ImGui::Spacing();
-        ImGui::BulletText("Win32, Store, Steam, Epic, GOG, Riot, Xbox, Scoop, Choco & Portable");
-        ImGui::BulletText("Confidence-rated leftovers, Reboot Delete & .reg Undo");
-        ImGui::BulletText("Hunter Mode, Drag & Drop, Process Killer & WinGet fallback");
-        ImGui::BulletText("Startup Manager, Browser Extensions, Install Snapshots & CLI");
+
+        // Compact 2x2 feature highlight cards
+        struct FeatCard { VecIcon icon; ImVec4 col; const char* title; const char* desc; };
+        const FeatCard cards[4] = {
+            { VecIcon::Grid,        acc,      "Multi-Storefront Engine", "Win32, Store, Steam, Epic, GOG, Riot, Xbox, Scoop & Choco" },
+            { VecIcon::ShieldCheck, kSuccess, "Boundary-Safe Force",     "Cross-app protected deep scan, Reboot Delete & .reg Undo" },
+            { VecIcon::Broom,       kWarning, "Junk & Registry Cleaner", "Empty folders, dead shortcuts, App Paths, DLLs & MuiCache" },
+            { VecIcon::Sliders,     kPurple,  "Live Tracer & Features",  "Real-time install watcher, Startup, Extensions & DISM" }
+        };
+
+        const float gap = sc(8.0f);
+        const float card_w = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
+        const float card_h = sc(68.0f);
+
+        for (int i = 0; i < 4; ++i) {
+            if (i % 2 == 1) ImGui::SameLine(0.0f, gap);
+            ImVec2 cp = ImGui::GetCursorScreenPos();
+            ImVec2 cmax(cp.x + card_w, cp.y + card_h);
+            dl->AddRectFilled(cp, cmax, color_to_u32(kBgCard), 7.0f);
+            dl->AddRect(cp, cmax, color_to_u32(kBorderSoft), 7.0f);
+
+            draw_vec_icon(dl, cards[i].icon, ImVec2(cp.x + sc(16.0f), cp.y + sc(18.0f)), 5.8f * dpi_scale_, color_to_u32(cards[i].col));
+            if (font_bold_) ImGui::PushFont(font_bold_);
+            draw_clipped_text(dl, cp.x + sc(29.0f), cp.y + sc(9.0f), card_w - sc(38.0f), color_to_u32(kTextPrimary), cards[i].title);
+            if (font_bold_) ImGui::PopFont();
+
+            ImGui::SetCursorScreenPos(ImVec2(cp.x + sc(12.0f), cp.y + sc(30.0f)));
+            ImGui::PushTextWrapPos(cp.x + card_w - sc(10.0f));
+            ImGui::TextColored(kTextMuted, "%s", cards[i].desc);
+            ImGui::PopTextWrapPos();
+
+            ImGui::SetCursorScreenPos(cp);
+            ImGui::Dummy(ImVec2(card_w, card_h));
+            if (i == 1) ImGui::Dummy(ImVec2(0.0f, sc(2.0f)));
+        }
 
         ImGui::Spacing();
         ImGui::TextColored(kTextDim, "CLI: UninstallBai.exe --list --json  |  --export apps.json");
-
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
@@ -3804,18 +3853,25 @@ void AppUI::draw_about_modal() {
         std::string repo_url = "https://github.com/" + std::string(kGithubRepo);
         std::string rel_url = repo_url + "/releases";
 
-        ImGui::PushStyleColor(ImGuiCol_Button, accent_color());
+        ImGui::PushStyleColor(ImGuiCol_Button, acc);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accent_hover_color());
         ImGui::PushStyleColor(ImGuiCol_Text, kTextOnAccent);
-        if (ImGui::Button("GitHub Repo", ImVec2(114.0f, 28.0f))) open_url(repo_url);
+        if (ImGui::Button("GitHub Repo", ImVec2(sc(108.0f), sc(28.0f)))) open_url(repo_url);
         ImGui::PopStyleColor(3);
 
         ImGui::SameLine();
-        if (ImGui::Button("Releases", ImVec2(98.0f, 28.0f))) open_url(rel_url);
+        if (ImGui::Button("Releases", ImVec2(sc(86.0f), sc(28.0f)))) open_url(rel_url);
 
-        float close_x = ImGui::GetWindowWidth() - 96.0f;
-        if (close_x > 240.0f) ImGui::SameLine(close_x);
-        if (ImGui::Button("Close", ImVec2(82.0f, 28.0f))) {
+        ImGui::SameLine();
+        if (is_checking_updates_) ImGui::BeginDisabled();
+        if (ImGui::Button(is_checking_updates_ ? "Checking..." : "Check Updates", ImVec2(sc(114.0f), sc(28.0f)))) {
+            check_updates_async(true);
+        }
+        if (is_checking_updates_) ImGui::EndDisabled();
+
+        float close_x = ImGui::GetWindowWidth() - sc(94.0f);
+        if (close_x > sc(330.0f)) ImGui::SameLine(close_x);
+        if (ImGui::Button("Close", ImVec2(sc(80.0f), sc(28.0f)))) {
             about_modal_open_ = false;
             ImGui::CloseCurrentPopup();
         }

@@ -23,13 +23,11 @@ bool remove_browser_extension(const BrowserExtension& ext, bool use_recycle_bin)
 SystemSnapshot capture_system_snapshot();
 std::vector<LeftoverItem> diff_system_snapshots(const SystemSnapshot& before, const SystemSnapshot& after);
 
-// WinGet fallback & outdated app check
-WingetCheckResult check_winget_updates();
+// WinGet uninstall fallback
 bool launch_winget_uninstall(const InstalledApp& app, HANDLE* out_process = nullptr);
-bool launch_winget_upgrade(const std::string& winget_id, HANDLE* out_process = nullptr);
 
 // Drag-and-drop resolver (.exe, .lnk, or directory)
-HunterTarget resolve_dropped_path(const std::wstring& dropped_path);
+DropTarget resolve_dropped_path(const std::wstring& dropped_path);
 
 // Headless CLI mode (--list, --json, --export <path>, --help)
 // Returns true if CLI flags were handled and GUI should not start.

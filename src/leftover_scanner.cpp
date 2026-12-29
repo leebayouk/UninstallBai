@@ -5,7 +5,6 @@
 
 #include <ShlObj.h>
 #include <algorithm>
-#include <cctype>
 #include <filesystem>
 #include <unordered_set>
 

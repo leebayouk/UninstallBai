@@ -19,16 +19,14 @@ int kill_processes(const std::vector<DWORD>& pids);
 // Authenticode Digital Signature check
 SignatureInfo verify_app_signature(const InstalledApp& app);
 
-// Hunter / Target Mode
-struct HunterTarget {
+// Drag-and-drop file/folder target
+struct DropTarget {
     bool valid = false;
-    DWORD pid = 0;
-    std::string window_title;
+    std::string display_title;
     std::string exe_path;
     std::string install_dir;
     std::string exe_name;
 };
-HunterTarget resolve_window_at_cursor();
 
 // Startup Manager
 std::vector<StartupItem> scan_startup_items();

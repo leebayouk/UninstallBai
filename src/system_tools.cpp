@@ -1,5 +1,6 @@
 #include "system_tools.hpp"
 #include "logic.hpp"
+#include "settings.hpp"
 #include "win_utils.hpp"
 
 #include <Windows.h>
@@ -393,36 +394,6 @@ SignatureInfo verify_app_signature(const InstalledApp& app) {
     return info;
 }
 
-HunterTarget resolve_window_at_cursor() {
-    HunterTarget out;
-    POINT pt{};
-    if (!GetCursorPos(&pt)) return out;
-
-    HWND hwnd = WindowFromPoint(pt);
-    if (!hwnd) return out;
-    HWND root = GetAncestor(hwnd, GA_ROOT);
-    if (root) hwnd = root;
-
-    DWORD pid = 0;
-    GetWindowThreadProcessId(hwnd, &pid);
-    if (pid == 0 || pid == GetCurrentProcessId()) return out;
-
-    std::wstring exe = query_process_image_path(pid);
-    if (exe.empty()) return out;
-
-    wchar_t title[256]{};
-    GetWindowTextW(hwnd, title, 256);
-
-    fs::path p(exe);
-    out.valid = true;
-    out.pid = pid;
-    out.window_title = wide_to_utf8(title);
-    out.exe_path = wide_to_utf8(exe);
-    out.exe_name = wide_to_utf8(p.filename().wstring());
-    out.install_dir = wide_to_utf8(p.parent_path().wstring());
-    return out;
-}
-
 std::vector<StartupItem> scan_startup_items() {
     std::vector<StartupItem> items;
     items.reserve(64);
@@ -511,6 +482,161 @@ bool delete_startup_item(const StartupItem& item) {
     return (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND);
 }
 
+namespace {
+
+void scan_broken_app_paths(
+    HKEY root,
+    REGSAM view,
+    const char* hive_label,
+    std::vector<JunkItem>& out,
+    std::unordered_set<std::string>& seen,
+    JunkScanProgress& progress
+) {
+    if (progress.cancel.load()) return;
+    constexpr const wchar_t* kAppPaths = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths";
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(root, kAppPaths, 0, KEY_READ | view, &key) != ERROR_SUCCESS) return;
+
+    DWORD count = 0, max_len = 0;
+    if (RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, &count, &max_len,
+                         nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS) {
+        if (count > 2048) count = 2048;
+        std::wstring buf(max_len + 2, L'\0');
+        for (DWORD i = 0; i < count && !progress.cancel.load(); ++i) {
+            DWORD len = static_cast<DWORD>(buf.size());
+            if (RegEnumKeyExW(key, i, buf.data(), &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) continue;
+            std::wstring sub(buf.data(), len);
+            HKEY sub_h = nullptr;
+            if (RegOpenKeyExW(key, sub.c_str(), 0, KEY_READ | view, &sub_h) != ERROR_SUCCESS) continue;
+
+            wchar_t val_buf[1024]{};
+            DWORD val_sz = sizeof(val_buf);
+            DWORD val_type = 0;
+            LSTATUS st = RegQueryValueExW(sub_h, nullptr, nullptr, &val_type, reinterpret_cast<BYTE*>(val_buf), &val_sz);
+            RegCloseKey(sub_h);
+
+            if (st != ERROR_SUCCESS || (val_type != REG_SZ && val_type != REG_EXPAND_SZ)) continue;
+            std::wstring expanded = expand_env_w(val_buf);
+            std::string target = extract_registry_file_target(wide_to_utf8(expanded));
+            if (target.empty() || !is_safe_reg_cleaner_target(target)) continue;
+
+            std::wstring wtarget = utf8_to_wide(target);
+            if (GetFileAttributesW(wtarget.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                std::string full_sub = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + wide_to_utf8(sub);
+                std::string disp = std::string(hive_label) + "\\" + full_sub;
+                if (seen.insert("regk|" + to_lower_ascii(disp)).second) {
+                    JunkItem item;
+                    item.kind = JunkKind::BrokenRegKey;
+                    item.path = disp;
+                    item.detail = "Broken App Path (missing: " + target + ")";
+                    item.selected = true;
+                    item.reg_root = root;
+                    item.reg_view = view;
+                    item.reg_subkey = full_sub;
+                    out.push_back(std::move(item));
+                    progress.found_count.fetch_add(1);
+                }
+            }
+        }
+    }
+    RegCloseKey(key);
+}
+
+void scan_missing_shared_dlls(
+    REGSAM view,
+    const char* hive_label,
+    std::vector<JunkItem>& out,
+    std::unordered_set<std::string>& seen,
+    JunkScanProgress& progress
+) {
+    if (progress.cancel.load()) return;
+    constexpr const wchar_t* kSharedDlls = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SharedDLLs";
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSharedDlls, 0, KEY_READ | view, &key) != ERROR_SUCCESS) return;
+
+    DWORD val_count = 0, max_name_len = 0;
+    if (RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                         &val_count, &max_name_len, nullptr, nullptr, nullptr) == ERROR_SUCCESS) {
+        if (val_count > 4096) val_count = 4096;
+        std::wstring name_buf(max_name_len + 2, L'\0');
+        for (DWORD i = 0; i < val_count && !progress.cancel.load(); ++i) {
+            DWORD nlen = static_cast<DWORD>(name_buf.size());
+            DWORD type = 0;
+            if (RegEnumValueW(key, i, name_buf.data(), &nlen, nullptr, &type, nullptr, nullptr) != ERROR_SUCCESS) continue;
+            std::wstring wname(name_buf.data(), nlen);
+            std::string raw_name = wide_to_utf8(wname);
+            std::string target = extract_registry_file_target(raw_name);
+            if (target.empty() || !is_safe_reg_cleaner_target(target)) continue;
+
+            if (GetFileAttributesW(utf8_to_wide(target).c_str()) == INVALID_FILE_ATTRIBUTES) {
+                std::string disp = std::string(hive_label) + "\\SharedDLLs -> " + raw_name;
+                if (seen.insert("regv|" + to_lower_ascii(disp)).second) {
+                    JunkItem item;
+                    item.kind = JunkKind::BrokenRegValue;
+                    item.path = disp;
+                    item.detail = "Missing Shared DLL";
+                    item.selected = true;
+                    item.reg_root = HKEY_LOCAL_MACHINE;
+                    item.reg_view = view;
+                    item.reg_subkey = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SharedDLLs";
+                    item.reg_value_name = raw_name;
+                    out.push_back(std::move(item));
+                    progress.found_count.fetch_add(1);
+                }
+            }
+        }
+    }
+    RegCloseKey(key);
+}
+
+void scan_stale_mui_cache(
+    std::vector<JunkItem>& out,
+    std::unordered_set<std::string>& seen,
+    JunkScanProgress& progress
+) {
+    if (progress.cancel.load()) return;
+    constexpr const wchar_t* kMuiKey = L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\MuiCache";
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kMuiKey, 0, KEY_READ, &key) != ERROR_SUCCESS) return;
+
+    DWORD val_count = 0, max_name_len = 0;
+    if (RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                         &val_count, &max_name_len, nullptr, nullptr, nullptr) == ERROR_SUCCESS) {
+        if (val_count > 4096) val_count = 4096;
+        std::wstring name_buf(max_name_len + 2, L'\0');
+        for (DWORD i = 0; i < val_count && !progress.cancel.load(); ++i) {
+            DWORD nlen = static_cast<DWORD>(name_buf.size());
+            DWORD type = 0;
+            if (RegEnumValueW(key, i, name_buf.data(), &nlen, nullptr, &type, nullptr, nullptr) != ERROR_SUCCESS) continue;
+            std::wstring wname(name_buf.data(), nlen);
+            std::string raw_name = wide_to_utf8(wname);
+            std::string target = extract_registry_file_target(raw_name);
+            if (target.empty() || !is_safe_reg_cleaner_target(target)) continue;
+            if (!to_lower_ascii(target).ends_with(".exe")) continue;
+
+            if (GetFileAttributesW(utf8_to_wide(target).c_str()) == INVALID_FILE_ATTRIBUTES) {
+                std::string disp = "HKCU\\MuiCache -> " + raw_name;
+                if (seen.insert("regv|" + to_lower_ascii(disp)).second) {
+                    JunkItem item;
+                    item.kind = JunkKind::BrokenRegValue;
+                    item.path = disp;
+                    item.detail = "Stale MUI Cache (missing exe)";
+                    item.selected = true;
+                    item.reg_root = HKEY_CURRENT_USER;
+                    item.reg_view = 0;
+                    item.reg_subkey = "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\MuiCache";
+                    item.reg_value_name = raw_name;
+                    out.push_back(std::move(item));
+                    progress.found_count.fetch_add(1);
+                }
+            }
+        }
+    }
+    RegCloseKey(key);
+}
+
+} // namespace
+
 std::vector<JunkItem> scan_junk_items(JunkScanProgress& progress) {
     HRESULT com_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     bool com_init = SUCCEEDED(com_hr);
@@ -522,10 +648,10 @@ std::vector<JunkItem> scan_junk_items(JunkScanProgress& progress) {
 
     struct DirTarget { KNOWNFOLDERID id; const char* label; float prog; };
     const DirTarget empty_roots[] = {
-        { FOLDERID_ProgramFiles,    "Program Files",    0.18f },
-        { FOLDERID_ProgramFilesX86, "Program Files x86",0.32f },
-        { FOLDERID_RoamingAppData,  "AppData\\Roaming", 0.46f },
-        { FOLDERID_LocalAppData,    "AppData\\Local",   0.60f }
+        { FOLDERID_ProgramFiles,    "Program Files",    0.14f },
+        { FOLDERID_ProgramFilesX86, "Program Files x86",0.22f },
+        { FOLDERID_RoamingAppData,  "AppData\\Roaming", 0.30f },
+        { FOLDERID_LocalAppData,    "AppData\\Local",   0.38f }
     };
 
     for (const auto& t : empty_roots) {
@@ -543,7 +669,12 @@ std::vector<JunkItem> scan_junk_items(JunkScanProgress& progress) {
                 if (is_directory_empty_safe(e.path())) {
                     std::string p = wide_to_utf8(e.path().wstring());
                     if (seen.insert(to_lower_ascii(p)).second) {
-                        out.push_back(JunkItem{ JunkKind::EmptyDirectory, p, t.label, true });
+                        JunkItem item;
+                        item.kind = JunkKind::EmptyDirectory;
+                        item.path = std::move(p);
+                        item.detail = t.label;
+                        item.selected = true;
+                        out.push_back(std::move(item));
                         progress.found_count.fetch_add(1);
                     }
                 }
@@ -561,9 +692,9 @@ std::vector<JunkItem> scan_junk_items(JunkScanProgress& progress) {
 
     if (sl && pf) {
         const DirTarget lnk_roots[] = {
-            { FOLDERID_Desktop,        "Desktop",          0.74f },
-            { FOLDERID_Programs,       "Start Menu (User)",0.87f },
-            { FOLDERID_CommonPrograms, "Start Menu (All)", 0.98f }
+            { FOLDERID_Desktop,        "Desktop",          0.48f },
+            { FOLDERID_Programs,       "Start Menu (User)",0.56f },
+            { FOLDERID_CommonPrograms, "Start Menu (All)", 0.64f }
         };
         for (const auto& t : lnk_roots) {
             if (progress.cancel.load()) break;
@@ -581,7 +712,12 @@ std::vector<JunkItem> scan_junk_items(JunkScanProgress& progress) {
                     if (is_dead_shortcut(sl, pf, it->path().wstring(), missing_target)) {
                         std::string p = wide_to_utf8(it->path().wstring());
                         if (seen.insert(to_lower_ascii(p)).second) {
-                            out.push_back(JunkItem{ JunkKind::DeadShortcut, p, "Missing: " + missing_target, true });
+                            JunkItem item;
+                            item.kind = JunkKind::DeadShortcut;
+                            item.path = std::move(p);
+                            item.detail = "Missing: " + missing_target;
+                            item.selected = true;
+                            out.push_back(std::move(item));
                             progress.found_count.fetch_add(1);
                         }
                     }
@@ -595,20 +731,93 @@ std::vector<JunkItem> scan_junk_items(JunkScanProgress& progress) {
     if (sl) sl->Release();
     if (com_init) CoUninitialize();
 
+    // Registry Cleaner (safe broken App Paths, missing SharedDLLs, stale MuiCache)
+    scan_broken_app_paths(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, "HKLM", out, seen, progress);
+    progress.fraction.store(0.74f);
+    scan_broken_app_paths(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, "HKLM (32-bit)", out, seen, progress);
+    scan_broken_app_paths(HKEY_CURRENT_USER,  0,               "HKCU", out, seen, progress);
+    progress.fraction.store(0.84f);
+    scan_missing_shared_dlls(KEY_WOW64_64KEY, "HKLM", out, seen, progress);
+    scan_missing_shared_dlls(KEY_WOW64_32KEY, "HKLM (32-bit)", out, seen, progress);
+    progress.fraction.store(0.92f);
+    scan_stale_mui_cache(out, seen, progress);
+
     progress.fraction.store(1.0f);
     return out;
 }
 
 CleanReport delete_junk_items(const std::vector<JunkItem>& items, bool use_recycle_bin) {
     CleanReport rep;
+    std::unordered_set<std::string> backed_up_keys;
+
     for (const auto& item : items) {
         if (!item.selected) continue;
-        std::wstring wp = utf8_to_wide(item.path);
-        if (delete_path_shell(wp, use_recycle_bin)) {
-            ++rep.deleted_count;
+
+        if (item.kind == JunkKind::BrokenRegKey) {
+            if (!item.reg_root || item.reg_subkey.empty()) {
+                ++rep.failed_count;
+                continue;
+            }
+            std::string hive_str = (item.reg_root == HKEY_CURRENT_USER) ? "HKEY_CURRENT_USER" : "HKEY_LOCAL_MACHINE";
+            std::string reg_full = hive_str + "\\" + item.reg_subkey;
+            bool is_wow32 = (item.reg_view == KEY_WOW64_32KEY);
+            std::string bkp = backup_registry_key_to_file(reg_full, "regclean_key", is_wow32);
+            if (!bkp.empty() && rep.backup_reg_path.empty()) rep.backup_reg_path = bkp;
+
+            std::wstring wsub = utf8_to_wide(item.reg_subkey);
+            size_t slash = wsub.rfind(L'\\');
+            if (slash == std::wstring::npos) {
+                ++rep.failed_count;
+                continue;
+            }
+            std::wstring parent_path = wsub.substr(0, slash);
+            std::wstring leaf = wsub.substr(slash + 1);
+            HKEY parent = nullptr;
+            LSTATUS st = RegOpenKeyExW(item.reg_root, parent_path.c_str(), 0, DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE | item.reg_view, &parent);
+            if (st == ERROR_SUCCESS) {
+                LSTATUS dst = RegDeleteTreeW(parent, leaf.c_str());
+                RegCloseKey(parent);
+                if (dst == ERROR_SUCCESS || dst == ERROR_FILE_NOT_FOUND) ++rep.deleted_count;
+                else ++rep.failed_count;
+            } else if (st == ERROR_FILE_NOT_FOUND) {
+                ++rep.deleted_count;
+            } else {
+                ++rep.failed_count;
+            }
+        } else if (item.kind == JunkKind::BrokenRegValue) {
+            if (!item.reg_root || item.reg_subkey.empty() || item.reg_value_name.empty()) {
+                ++rep.failed_count;
+                continue;
+            }
+            std::string hive_str = (item.reg_root == HKEY_CURRENT_USER) ? "HKEY_CURRENT_USER" : "HKEY_LOCAL_MACHINE";
+            std::string reg_full = hive_str + "\\" + item.reg_subkey;
+            bool is_wow32 = (item.reg_view == KEY_WOW64_32KEY);
+            std::string bkp_id = reg_full + (is_wow32 ? "|32" : "|64");
+            if (backed_up_keys.insert(bkp_id).second) {
+                std::string bkp = backup_registry_key_to_file(reg_full, "regclean_val", is_wow32);
+                if (!bkp.empty() && rep.backup_reg_path.empty()) rep.backup_reg_path = bkp;
+            }
+
+            HKEY key = nullptr;
+            LSTATUS st = RegOpenKeyExW(item.reg_root, utf8_to_wide(item.reg_subkey).c_str(), 0, KEY_SET_VALUE | item.reg_view, &key);
+            if (st == ERROR_SUCCESS) {
+                LSTATUS dst = RegDeleteValueW(key, utf8_to_wide(item.reg_value_name).c_str());
+                RegCloseKey(key);
+                if (dst == ERROR_SUCCESS || dst == ERROR_FILE_NOT_FOUND) ++rep.deleted_count;
+                else ++rep.failed_count;
+            } else if (st == ERROR_FILE_NOT_FOUND) {
+                ++rep.deleted_count;
+            } else {
+                ++rep.failed_count;
+            }
         } else {
-            ++rep.failed_count;
-            rep.errors.push_back("Failed to remove: " + item.path);
+            std::wstring wp = utf8_to_wide(item.path);
+            if (delete_path_shell(wp, use_recycle_bin)) {
+                ++rep.deleted_count;
+            } else {
+                ++rep.failed_count;
+                rep.errors.push_back("Failed to remove: " + item.path);
+            }
         }
     }
     return rep;

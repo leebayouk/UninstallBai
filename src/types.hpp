@@ -166,7 +166,9 @@ struct StartupItem {
 
 enum class JunkKind {
     EmptyDirectory,
-    DeadShortcut
+    DeadShortcut,
+    BrokenRegKey,
+    BrokenRegValue
 };
 
 struct JunkItem {
@@ -174,6 +176,10 @@ struct JunkItem {
     std::string path;
     std::string detail;
     bool selected = true;
+    HKEY reg_root = nullptr;
+    REGSAM reg_view = 0;
+    std::string reg_subkey;
+    std::string reg_value_name;
 };
 
 struct HistoryEntry {

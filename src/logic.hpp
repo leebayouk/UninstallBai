@@ -823,4 +823,76 @@ inline std::vector<std::string> build_app_search_tokens(std::string_view app_nam
     return tokens;
 }
 
+
+inline bool is_safe_reg_cleaner_target(std::string_view file_path) {
+    if (file_path.size() < 6) return false;
+    char drv = static_cast<char>(std::toupper(static_cast<unsigned char>(file_path[0])));
+    if (drv < 'A' || drv > 'Z' || file_path[1] != ':' || (file_path[2] != '\\' && file_path[2] != '/')) {
+        return false;
+    }
+    if (is_protected_path_utf8(file_path)) return false;
+
+    std::string low = normalize_path_key(file_path);
+    static const char* kUnsafeSubstrings[] = {
+        "\\windows\\", "\\system32\\", "\\syswow64\\", "\\winsxs\\",
+        "\\windowsapps\\", "\\programdata\\microsoft\\", "\\common files\\microsoft shared\\"
+    };
+    for (const char* s : kUnsafeSubstrings) {
+        if (low.find(s) != std::string::npos) return false;
+    }
+    return true;
+}
+
+inline std::string extract_registry_file_target(std::string_view raw_value) {
+    std::string s = trim_copy(raw_value);
+    if (s.empty()) return {};
+
+    // Strip MuiCache suffixes (e.g. "C:\App\foo.exe.FriendlyAppName" or ".ApplicationCompany")
+    auto strip_suffix_ci = [](std::string& target, std::string_view suffix) {
+        if (target.size() > suffix.size()) {
+            std::string tail = to_lower_ascii(target.substr(target.size() - suffix.size()));
+            if (tail == suffix) {
+                target.resize(target.size() - suffix.size());
+            }
+        }
+    };
+    strip_suffix_ci(s, ".friendlyappname");
+    strip_suffix_ci(s, ".applicationcompany");
+
+    // Unquote if wrapped in quotes
+    if (!s.empty() && s.front() == '"') {
+        size_t close_q = s.find('"', 1);
+        if (close_q != std::string::npos) {
+            s = s.substr(1, close_q - 1);
+        } else {
+            s.erase(s.begin());
+        }
+    }
+
+    // Strip trailing icon index (e.g. ",0" or ",-101")
+    size_t comma = s.rfind(',');
+    if (comma != std::string::npos && comma + 1 < s.size()) {
+        std::string idx_part = trim_copy(std::string_view(s).substr(comma + 1));
+        if (!idx_part.empty() && (idx_part[0] == '-' || std::isdigit(static_cast<unsigned char>(idx_part[0])))) {
+            s.resize(comma);
+        }
+    }
+
+    s = trim_copy(s);
+    if (s.size() < 6) return {};
+    if (s[1] != ':' || (s[2] != '\\' && s[2] != '/')) return {};
+    if (s.find('%') != std::string::npos) return {}; // Skip unexpanded env vars
+
+    // Reject system/host binaries
+    std::string low = to_lower_ascii(s);
+    if (low.find("msiexec.exe") != std::string::npos ||
+        low.find("rundll32.exe") != std::string::npos ||
+        low.find("cmd.exe") != std::string::npos ||
+        low.find("powershell.exe") != std::string::npos) {
+        return {};
+    }
+
+    return s;
+}
+
 } // namespace ub
