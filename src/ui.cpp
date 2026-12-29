@@ -52,10 +52,8 @@ constexpr const char* kAccentNames[5] = { "Blue", "Emerald", "Violet", "Amber", 
 
 enum class VecIcon {
     Search,
-    Download,
     Gear,
     Refresh,
-    Help,
     Grid,
     Rocket,
     Puzzle,
@@ -81,13 +79,6 @@ void draw_vec_icon(ImDrawList* dl, VecIcon icon, ImVec2 center, float r, ImU32 c
                         ImVec2(center.x + r * 0.78f, center.y + r * 0.78f), col, lw);
             break;
         }
-        case VecIcon::Download: {
-            dl->AddLine(ImVec2(center.x, center.y - r * 0.70f), ImVec2(center.x, center.y + r * 0.35f), col, lw);
-            dl->AddLine(ImVec2(center.x - r * 0.38f, center.y), ImVec2(center.x, center.y + r * 0.38f), col, lw);
-            dl->AddLine(ImVec2(center.x + r * 0.38f, center.y), ImVec2(center.x, center.y + r * 0.38f), col, lw);
-            dl->AddLine(ImVec2(center.x - r * 0.65f, center.y + r * 0.72f), ImVec2(center.x + r * 0.65f, center.y + r * 0.72f), col, lw);
-            break;
-        }
         case VecIcon::Gear: {
             dl->AddCircle(center, r * 0.58f, col, 14, lw);
             dl->AddCircleFilled(center, r * 0.20f, col);
@@ -108,12 +99,6 @@ void draw_vec_icon(ImDrawList* dl, VecIcon icon, ImVec2 center, float r, ImU32 c
             ImVec2 tip(center.x + std::cos(5.45f) * r * 0.68f, center.y + std::sin(5.45f) * r * 0.68f);
             dl->AddLine(tip, ImVec2(tip.x - r * 0.42f, tip.y - r * 0.06f), col, lw);
             dl->AddLine(tip, ImVec2(tip.x + r * 0.06f, tip.y - r * 0.42f), col, lw);
-            break;
-        }
-        case VecIcon::Help: {
-            dl->AddCircle(center, r * 0.78f, col, 16, lw);
-            ImVec2 qsz = ImGui::CalcTextSize("?");
-            dl->AddText(ImVec2(std::floor(center.x - qsz.x * 0.5f), std::floor(center.y - qsz.y * 0.5f)), col, "?");
             break;
         }
         case VecIcon::Grid: {
@@ -222,6 +207,52 @@ void draw_app_emblem(ImDrawList* dl, ImVec2 pos, float size, const ImVec4& accen
     dl->AddCircle(c, r, color_to_u32(accent), 20, std::max(2.0f, size * 0.12f));
     ImVec2 bx(pos.x + size * 0.74f, pos.y + size * 0.74f);
     dl->AddCircleFilled(bx, size * 0.24f, color_to_u32(kDanger));
+}
+
+
+ImVec2 calc_badge_size(const char* text) {
+    ImVec2 sz = ImGui::CalcTextSize(text);
+    return ImVec2(sz.x + 14.0f, sz.y + 4.0f);
+}
+
+void draw_pill_badge_at(ImDrawList* dl, ImVec2 pos, const char* text, const ImVec4& tint) {
+    ImVec2 sz = ImGui::CalcTextSize(text);
+    ImVec4 bg(tint.x, tint.y, tint.z, 0.13f);
+    ImVec4 bd(tint.x, tint.y, tint.z, 0.55f);
+    float pad_x = 7.0f;
+    float pad_y = 2.0f;
+    ImVec2 pmin(pos.x, pos.y);
+    ImVec2 pmax(pos.x + sz.x + pad_x * 2.0f, pos.y + sz.y + pad_y * 2.0f);
+    dl->AddRectFilled(pmin, pmax, color_to_u32(bg), 4.0f);
+    dl->AddRect(pmin, pmax, color_to_u32(bd), 4.0f);
+    dl->AddText(ImVec2(pmin.x + pad_x, pmin.y + pad_y), color_to_u32(tint), text);
+}
+
+void draw_clipped_text(ImDrawList* dl, float x, float y, float max_w, ImU32 col, const std::string& text) {
+    if (max_w <= 6.0f || text.empty()) return;
+    ImVec2 full_sz = ImGui::CalcTextSize(text.c_str());
+    if (full_sz.x <= max_w) {
+        dl->AddText(ImVec2(x, y), col, text.c_str());
+        return;
+    }
+
+    const float ell_w = ImGui::CalcTextSize("...").x;
+    const float avail = max_w - ell_w;
+    if (avail <= 4.0f) return;
+
+    size_t lo = 0;
+    size_t hi = text.size();
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo + 1) / 2;
+        while (mid > lo && (static_cast<unsigned char>(text[mid]) & 0xC0) == 0x80) --mid;
+        if (mid == lo) break;
+        float w = ImGui::CalcTextSize(text.data(), text.data() + mid).x;
+        if (w <= avail) lo = mid;
+        else hi = mid - 1;
+    }
+
+    std::string truncated = text.substr(0, lo) + "...";
+    dl->AddText(ImVec2(x, y), col, truncated.c_str());
 }
 
 bool smooth_icon_only_button(
@@ -1510,9 +1541,11 @@ void AppUI::draw_top_bar(float dt) {
         case WorkspaceTab::History:    std::snprintf(search_hint, sizeof(search_hint), "Filter history..."); break;
     }
 
+    const float search_pad_y = std::max(sc(5.0f), std::floor((bar_h - ImGui::GetTextLineHeight()) * 0.5f));
+    ImGui::SetCursorScreenPos(ImVec2(win_x + target_x, row_y));
     ImVec2 s_pos = ImGui::GetCursorScreenPos();
     const float clear_btn_sz = sc(18.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(sc(28.0f), sc(6.5f)));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(sc(28.0f), search_pad_y));
     ImGui::SetNextItemWidth(search_w);
     if (ImGui::InputTextWithHint("##Search", search_hint, search_buf_, sizeof(search_buf_))) {
         rebuild_filtered_indices();
@@ -1533,7 +1566,6 @@ void AppUI::draw_top_bar(float dt) {
     );
 
     if (has_search) {
-        ImVec2 saved_cursor = ImGui::GetCursorScreenPos();
         ImVec2 cb_pos(s_max.x - clear_btn_sz - sc(6.0f), std::floor((s_pos.y + s_max.y - clear_btn_sz) * 0.5f));
         ImGui::SetCursorScreenPos(cb_pos);
         if (ImGui::InvisibleButton("##ClearSearchInline", ImVec2(clear_btn_sz, clear_btn_sz))) {
@@ -1552,11 +1584,10 @@ void AppUI::draw_top_bar(float dt) {
         ImU32 xcol = color_to_u32(cb_hov ? kTextPrimary : kTextMuted);
         dl->AddLine(ImVec2(cx - xr, cy - xr), ImVec2(cx + xr, cy + xr), xcol, 1.3f);
         dl->AddLine(ImVec2(cx + xr, cy - xr), ImVec2(cx - xr, cy + xr), xcol, 1.3f);
-        ImGui::SetCursorScreenPos(saved_cursor);
     }
 
-    // Filter & Sort dropdown ("All Apps v")
-    ImGui::SameLine(target_x + search_w + sc(10.0f));
+    // Filter & Sort dropdown ("All Apps v") anchored explicitly to row_y so search clear never shifts controls
+    ImGui::SetCursorScreenPos(ImVec2(win_x + target_x + search_w + sc(10.0f), row_y));
     ImVec2 fb_pos = ImGui::GetCursorScreenPos();
     bool fb_clicked = ImGui::InvisibleButton("##FilterDropdownBtn", ImVec2(filter_btn_w, bar_h));
     bool fb_hov = ImGui::IsItemHovered();
@@ -1931,7 +1962,7 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
         return;
     }
 
-    const float card_h = settings_.compact_density ? sc(48.0f) : sc(56.0f);
+    const float card_h = settings_.compact_density ? sc(50.0f) : sc(58.0f);
     const float card_gap = settings_.compact_density ? sc(5.0f) : sc(7.0f);
     const float step_h = card_h + card_gap;
 
@@ -1952,9 +1983,9 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float card_w = std::max(sc(220.0f), ImGui::GetContentRegionAvail().x - sc(4.0f));
     const float font_h = ImGui::GetTextLineHeight();
-    const float btn_h = sc(26.0f);
-    const float uninst_w = sc(88.0f);
-    const float force_w = sc(72.0f);
+    const float btn_h = sc(27.0f);
+    const float uninst_w = std::max(sc(96.0f), ImGui::CalcTextSize("Uninstall").x + sc(36.0f));
+    const float force_w = std::max(sc(78.0f), ImGui::CalcTextSize("Force").x + sc(34.0f));
     const float btn_gap = sc(6.0f);
     const bool show_inline_btns = (card_w >= sc(440.0f));
 
