@@ -2,6 +2,7 @@
 
 #include <ShlObj.h>
 #include <shellapi.h>
+#include <filesystem>
 
 namespace ub {
 
@@ -67,16 +68,39 @@ bool delete_path_shell(std::wstring path, bool recycle) {
     for (wchar_t& c : path) {
         if (c == L'/') c = L'\\';
     }
-    path.push_back(L'\0');
+    if (path.empty()) return false;
+
+    // Permanent deletes bypass Shell/COM completely so worker threads never hang on Shell proxies
+    if (!recycle) {
+        std::error_code ec;
+        std::filesystem::path p(path);
+        if (!std::filesystem::exists(p, ec)) return true;
+        DWORD attr = GetFileAttributesW(path.c_str());
+        if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_READONLY)) {
+            SetFileAttributesW(path.c_str(), attr & ~FILE_ATTRIBUTE_READONLY);
+        }
+        std::filesystem::remove_all(p, ec);
+        if (!ec && !std::filesystem::exists(p, ec)) return true;
+    }
+
+    // Ensure STA COM is initialized on worker threads before calling SHFileOperationW
+    HRESULT com_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool com_init = SUCCEEDED(com_hr);
+
+    std::wstring double_null = path;
+    double_null.push_back(L'\0');
 
     SHFILEOPSTRUCTW op{};
     op.wFunc = FO_DELETE;
-    op.pFrom = path.c_str();
-    op.fFlags = FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
+    op.pFrom = double_null.c_str();
+    op.fFlags = FOF_NO_UI;
     if (recycle) {
         op.fFlags |= FOF_ALLOWUNDO;
     }
-    return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
+    int res = SHFileOperationW(&op);
+
+    if (com_init) CoUninitialize();
+    return res == 0 && !op.fAnyOperationsAborted;
 }
 
 bool get_normal_window_size(HWND hwnd, int& out_w, int& out_h) {

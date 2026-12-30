@@ -187,9 +187,13 @@ std::string backup_registry_key_to_file(const std::string& reg_full_path, const 
     PROCESS_INFORMATION pi{};
 
     if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        WaitForSingleObject(pi.hProcess, 4000);
+        DWORD wait_res = WaitForSingleObject(pi.hProcess, 4000);
         DWORD exit_code = 1;
-        GetExitCodeProcess(pi.hProcess, &exit_code);
+        if (wait_res == WAIT_TIMEOUT) {
+            TerminateProcess(pi.hProcess, 1);
+        } else {
+            GetExitCodeProcess(pi.hProcess, &exit_code);
+        }
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
         if (exit_code == 0 && fs::exists(fs::path(out_file), ec)) {

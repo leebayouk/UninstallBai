@@ -912,9 +912,7 @@ void AppUI::poll_async_tasks() {
         refresh_future_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         apps_ = refresh_future_.get();
         is_refreshing_ = false;
-        row_hover_anim_.clear();
         sig_cache_.clear();
-        if (icons_) icons_->clear_entries();
 
         std::set<char> drives;
         user_apps_count_ = 0;
@@ -1131,6 +1129,7 @@ void AppUI::poll_async_tasks() {
             refresh_history();
             if (clean_from_modal_) {
                 leftover_modal_open_ = false;
+                leftovers_.clear();
             } else {
                 snap_diff_items_.clear();
             }
@@ -3502,6 +3501,11 @@ void AppUI::draw_leftover_modal(float dt) {
     ImGui::SetNextWindowSize(ImVec2(sc(760.0f), sc(500.0f)), ImGuiCond_Appearing);
 
     if (ImGui::BeginPopupModal("Leftover Scan", &leftover_modal_open_, ImGuiWindowFlags_NoCollapse)) {
+        if (!leftover_modal_open_) {
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            return;
+        }
         ImGui::Text("Target: %s", scan_target_app_.name.c_str());
         ImGui::Spacing();
 

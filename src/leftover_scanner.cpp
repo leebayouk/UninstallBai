@@ -5,6 +5,7 @@
 
 #include <ShlObj.h>
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <unordered_set>
 
@@ -27,23 +28,59 @@ std::vector<std::string> build_search_tokens(const InstalledApp& app) {
     return build_app_search_tokens(app.name, leaf);
 }
 
-uint64_t compute_directory_size(const fs::path& dir, const std::atomic<bool>& cancel, int max_files = 8000) {
+uint64_t compute_directory_size(const fs::path& dir, const std::atomic<bool>& cancel, int max_files = 4000) {
     uint64_t total = 0;
-    int visited = 0;
-    std::error_code ec;
+    int visited_files = 0;
+    int visited_dirs = 0;
+    constexpr int kMaxDirs = 1500;
+    auto start_tp = std::chrono::steady_clock::now();
 
-    fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
-    fs::recursive_directory_iterator end;
-    for (; !ec && it != end && visited < max_files && !cancel.load(std::memory_order_relaxed); it.increment(ec)) {
-        DWORD attr = GetFileAttributesW(it->path().c_str());
-        if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT)) {
-            it.disable_recursion_pending();
-            continue;
+    std::vector<std::wstring> stack;
+    stack.reserve(32);
+    stack.push_back(dir.wstring());
+
+    while (!stack.empty() && !cancel.load(std::memory_order_relaxed)) {
+        if (visited_files >= max_files || visited_dirs >= kMaxDirs) break;
+        if ((visited_dirs & 15) == 0) {
+            if (std::chrono::steady_clock::now() - start_tp > std::chrono::milliseconds(600)) break;
         }
-        if (it->is_regular_file(ec)) {
-            total += it->file_size(ec);
-            ++visited;
-        }
+
+        std::wstring cur = std::move(stack.back());
+        stack.pop_back();
+        ++visited_dirs;
+
+        std::wstring pattern = cur;
+        if (!pattern.empty() && pattern.back() != L'\\') pattern.push_back(L'\\');
+        pattern.push_back(L'*');
+
+        WIN32_FIND_DATAW ffd{};
+        HANDLE h = FindFirstFileExW(
+            pattern.c_str(), FindExInfoBasic, &ffd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH
+        );
+        if (h == INVALID_HANDLE_VALUE) continue;
+
+        do {
+            if (cancel.load(std::memory_order_relaxed)) break;
+            if (ffd.cFileName[0] == L'.' &&
+                (ffd.cFileName[1] == L'\0' || (ffd.cFileName[1] == L'.' && ffd.cFileName[2] == L'\0'))) {
+                continue;
+            }
+            if (ffd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+
+            if (ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (visited_dirs + static_cast<int>(stack.size()) < kMaxDirs) {
+                    std::wstring next = cur;
+                    if (!next.empty() && next.back() != L'\\') next.push_back(L'\\');
+                    next += ffd.cFileName;
+                    stack.push_back(std::move(next));
+                }
+            } else {
+                total += (static_cast<uint64_t>(ffd.nFileSizeHigh) << 32) | static_cast<uint64_t>(ffd.nFileSizeLow);
+                if (++visited_files >= max_files) break;
+            }
+        } while (FindNextFileW(h, &ffd));
+
+        FindClose(h);
     }
     return total;
 }
@@ -280,9 +317,13 @@ bool delete_scheduled_task(const std::string& task_name) {
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
         return false;
     }
-    WaitForSingleObject(pi.hProcess, 4000);
+    DWORD wait_res = WaitForSingleObject(pi.hProcess, 4000);
     DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
+    if (wait_res == WAIT_TIMEOUT) {
+        TerminateProcess(pi.hProcess, 1);
+    } else {
+        GetExitCodeProcess(pi.hProcess, &code);
+    }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return code == 0;
@@ -446,6 +487,8 @@ std::vector<LeftoverItem> scan_leftovers_batch(
 }
 
 CleanReport delete_leftovers(const std::vector<LeftoverItem>& items, bool use_recycle_bin) {
+    HRESULT com_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool com_init = SUCCEEDED(com_hr);
     CleanReport report;
 
     for (const auto& item : items) {
@@ -527,6 +570,7 @@ CleanReport delete_leftovers(const std::vector<LeftoverItem>& items, bool use_re
         }
     }
 
+    if (com_init) CoUninitialize();
     return report;
 }
 
