@@ -62,6 +62,8 @@ bool http_get_to_string(const std::wstring& url, std::string& out_body, std::str
         return false;
     }
 
+    DWORD redir_policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+    WinHttpSetOption(req.h, WINHTTP_OPTION_REDIRECT_POLICY, &redir_policy, sizeof(redir_policy));
     WinHttpAddRequestHeaders(req.h, L"Accept: application/vnd.github+json\r\n", static_cast<DWORD>(-1), WINHTTP_ADDREQ_FLAG_ADD);
 
     if (!WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
@@ -130,6 +132,9 @@ bool http_download_file(const std::wstring& url, const std::wstring& dest_path, 
         return false;
     }
 
+    DWORD redir_policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+    WinHttpSetOption(req.h, WINHTTP_OPTION_REDIRECT_POLICY, &redir_policy, sizeof(redir_policy));
+
     if (!WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(req.h, nullptr)) {
         out_error = "Download network error.";
@@ -158,7 +163,14 @@ bool http_download_file(const std::wstring& url, const std::wstring& dest_path, 
     DWORD read = 0;
     uint64_t total_read = 0;
     bool write_ok = true;
+    constexpr uint64_t kMaxUpdateBytes = 64ULL * 1024ULL * 1024ULL;
     while (!progress.cancel.load() && WinHttpReadData(req.h, buf, sizeof(buf), &read) && read > 0) {
+        if (total_read + read > kMaxUpdateBytes) {
+            ofs.close();
+            DeleteFileW(dest_path.c_str());
+            out_error = "Update binary exceeds 64 MB safety limit.";
+            return false;
+        }
         ofs.write(buf, static_cast<std::streamsize>(read));
         if (!ofs.good()) {
             write_ok = false;

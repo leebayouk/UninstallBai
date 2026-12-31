@@ -300,6 +300,18 @@ void test_v137_registry_cleaner_helpers() {
     EXPECT(!ub::is_safe_reg_cleaner_target("relative\\path.exe"));
 }
 
+
+void test_v1311_audit_guards() {
+    EXPECT(ub::is_protected_path_utf8("C:/Users/Admin/Desktop/"));
+    EXPECT(ub::is_protected_path_utf8("C:\\Users\\Admin\\AppData\\Local\\Temp\\"));
+    EXPECT(ub::is_protected_path_utf8("D:/Games/"));
+    EXPECT(!ub::is_protected_path_utf8("D:/Games/SampleApp/"));
+
+    EXPECT(ub::extract_registry_file_target("\"D:\\Apps\\Tool\\tool.exe\",-101") == "D:\\Apps\\Tool\\tool.exe");
+    EXPECT(ub::extract_registry_file_target("C:\\Windows\\System32\\rundll32.exe").empty());
+    EXPECT(ub::normalize_path_key("C:/Program Files/Demo///") == "c:\\program files\\demo");
+}
+
 } // namespace
 
 int main() {
@@ -318,6 +330,7 @@ int main() {
     test_v133_backup_and_version_helpers();
     test_v134_force_remove_safety();
     test_v137_registry_cleaner_helpers();
+    test_v1311_audit_guards();
 
     std::cout << "UninstallBaiLogicTests: " << g_passed << " passed, " << g_failed << " failed.\n";
     return g_failed == 0 ? 0 : 1;

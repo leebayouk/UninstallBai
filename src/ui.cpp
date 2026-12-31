@@ -936,6 +936,19 @@ void AppUI::poll_async_tasks() {
                 else ++it;
             }
         }
+        if (!selected_id_.empty() && !(has_dropped_app_ && dropped_app_.id == selected_id_)) {
+            bool still_exists = false;
+            for (const auto& a : apps_) {
+                if (a.id == selected_id_) {
+                    still_exists = true;
+                    break;
+                }
+            }
+            if (!still_exists) {
+                selected_id_.clear();
+                last_selected_id_.clear();
+            }
+        }
 
         rebuild_filtered_indices();
         size_scanner_.start(apps_);
@@ -2341,8 +2354,8 @@ void AppUI::draw_details_drawer(float drawer_width, float full_drawer_width, flo
         drawer_flags |= ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     }
 
-    const float pad_x = 16.0f;
-    const float pad_y = 14.0f;
+    const float pad_x = sc(16.0f);
+    const float pad_y = sc(14.0f);
     // Keep inner layout width locked to the target drawer width so buttons and wrapped text never squish while sliding
     const float content_w = std::max(180.0f, full_drawer_width - pad_x * 2.0f);
 
@@ -2378,7 +2391,7 @@ void AppUI::draw_details_drawer(float drawer_width, float full_drawer_width, flo
 
     ImGui::SetCursorPos(header_start);
 
-    const float icon_sz = 36.0f;
+    const float icon_sz = sc(36.0f);
     ImTextureID sel_tex = icons_ ? icons_->get_app_icon(*sel) : static_cast<ImTextureID>(0);
     if (sel_tex != static_cast<ImTextureID>(0)) {
         ImVec2 ip = ImGui::GetCursorScreenPos();
@@ -2549,7 +2562,8 @@ void AppUI::draw_details_drawer(float drawer_width, float full_drawer_width, flo
 
     ImGui::Dummy(ImVec2(0.0f, 8.0f));
     ImVec2 dp2 = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddLine(dp2, ImVec2(dp2.x + content_w, dp2.y), color_to_u32(kDivider), 1.0f);
+    float dp2_y = std::floor(dp2.y) + 0.5f;
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(std::floor(dp2.x), dp2_y), ImVec2(std::ceil(dp2.x + content_w), dp2_y), color_to_u32(kDivider), 1.0f);
     ImGui::Dummy(ImVec2(0.0f, 8.0f));
 
     if (ImGui::TreeNodeEx("Registry keys", ImGuiTreeNodeFlags_SpanAvailWidth)) {
@@ -3405,7 +3419,7 @@ void AppUI::draw_proc_blocker_modal() {
                            pending_action_app_.name.c_str(), blocking_procs_.size());
         ImGui::Spacing();
 
-        ImGui::BeginChild("##ProcList", ImVec2(0.0f, -46.0f), ImGuiChildFlags_Borders);
+        ImGui::BeginChild("##ProcList", ImVec2(0.0f, -sc(46.0f)), ImGuiChildFlags_Borders);
         for (const auto& p : blocking_procs_) {
             ImGui::BulletText("%s  (PID %lu)", p.name.c_str(), static_cast<unsigned long>(p.pid));
         }
@@ -3459,7 +3473,7 @@ void AppUI::draw_reboot_queue_modal() {
                            locked_delete_paths_.size());
         ImGui::Spacing();
 
-        ImGui::BeginChild("##LockedList", ImVec2(0.0f, -46.0f), ImGuiChildFlags_Borders);
+        ImGui::BeginChild("##LockedList", ImVec2(0.0f, -sc(46.0f)), ImGuiChildFlags_Borders);
         for (const auto& p : locked_delete_paths_) {
             ImGui::BulletText("%s", p.c_str());
         }
@@ -3635,9 +3649,9 @@ void AppUI::draw_settings_modal() {
 
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(sc(490.0f), sc(455.0f)), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(sc(510.0f), sc(488.0f)), ImGuiCond_Appearing);
 
-    if (ImGui::BeginPopupModal("UninstallBai Settings", &settings_modal_open_, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse)) {
+    if (ImGui::BeginPopupModal("UninstallBai Settings", &settings_modal_open_, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         ImGui::TextColored(kTextMuted, "Portable settings are saved to uninstallbai.ini next to UninstallBai.exe.");
         ImGui::Spacing();
         ImGui::Separator();
@@ -3879,7 +3893,8 @@ void AppUI::draw_toasts(float dt) {
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    float y = vp->Pos.y + vp->Size.y - 34.0f;
+    float y = vp->Pos.y + vp->Size.y - sc(38.0f);
+    const float max_toast_w = std::max(sc(220.0f), vp->Size.x * 0.55f);
 
     for (int i = static_cast<int>(toasts_.size()) - 1; i >= 0; --i) {
         Toast& t = toasts_[i];
@@ -3889,12 +3904,12 @@ void AppUI::draw_toasts(float dt) {
 
         float a = std::clamp(t.anim.value, 0.0f, 1.0f);
         ImVec2 text_sz = ImGui::CalcTextSize(t.message.c_str());
-        float pad_x = 14.0f;
-        float pad_y = 8.0f;
-        float box_w = text_sz.x + pad_x * 2.0f + 6.0f;
+        float pad_x = sc(14.0f);
+        float pad_y = sc(8.0f);
+        float box_w = std::min(max_toast_w, text_sz.x + pad_x * 2.0f + sc(8.0f));
         float box_h = text_sz.y + pad_y * 2.0f;
 
-        float x = vp->Pos.x + vp->Size.x - 16.0f - box_w + (1.0f - t.anim.value) * 38.0f;
+        float x = vp->Pos.x + vp->Size.x - sc(16.0f) - box_w + (1.0f - t.anim.value) * sc(38.0f);
         y -= box_h;
 
         ImVec4 bg = kBgControl;
@@ -3905,11 +3920,11 @@ void AppUI::draw_toasts(float dt) {
         txt.w = a;
 
         dl->AddRectFilled(ImVec2(x, y), ImVec2(x + box_w, y + box_h), color_to_u32(bg), 6.0f);
-        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + 3.5f, y + box_h), color_to_u32(border), 6.0f);
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + sc(3.5f), y + box_h), color_to_u32(border), 6.0f);
         dl->AddRect(ImVec2(x, y), ImVec2(x + box_w, y + box_h), color_to_u32(ImVec4(kBorder.x, kBorder.y, kBorder.z, 0.6f * a)), 6.0f);
-        dl->AddText(ImVec2(x + pad_x + 4.0f, y + pad_y), color_to_u32(txt), t.message.c_str());
+        draw_clipped_text(dl, x + pad_x + sc(4.0f), y + pad_y, box_w - pad_x * 2.0f - sc(4.0f), color_to_u32(txt), t.message);
 
-        y -= 6.0f;
+        y -= sc(6.0f);
     }
 
     toasts_.erase(

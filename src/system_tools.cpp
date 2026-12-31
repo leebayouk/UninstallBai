@@ -15,7 +15,6 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <unordered_map>
 #include <unordered_set>
 
 namespace fs = std::filesystem;
@@ -747,6 +746,8 @@ std::vector<JunkItem> scan_junk_items(JunkScanProgress& progress) {
 }
 
 CleanReport delete_junk_items(const std::vector<JunkItem>& items, bool use_recycle_bin) {
+    HRESULT com_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool com_init = SUCCEEDED(com_hr);
     CleanReport rep;
     std::unordered_set<std::string> backed_up_keys;
 
@@ -820,6 +821,7 @@ CleanReport delete_junk_items(const std::vector<JunkItem>& items, bool use_recyc
             }
         }
     }
+    if (com_init) CoUninitialize();
     return rep;
 }
 

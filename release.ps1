@@ -67,15 +67,26 @@ if ($remoteUrl -match 'github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$') {
 }
 
 Write-Host "Configuring version $Version for $githubRepo..." -ForegroundColor Cyan
+$parts = $Version.Split('.')
+$maj = [int]$parts[0]
+$min = [int]$parts[1]
+$pat = [int]$parts[2]
 $versionHeader = @"
 #pragma once
 
+#define UB_VER_MAJOR $maj
+#define UB_VER_MINOR $min
+#define UB_VER_PATCH $pat
+#define UB_VER_STR   "$Version"
+
+#ifdef __cplusplus
 namespace ub {
 
-inline constexpr const char* kAppVersion = "$Version";
+inline constexpr const char* kAppVersion = UB_VER_STR;
 inline constexpr const char* kGithubRepo = "$githubRepo";
 
 } // namespace ub
+#endif
 "@
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 [System.IO.File]::WriteAllText((Join-Path $PWD "src\version.hpp"), $versionHeader, $utf8NoBom)

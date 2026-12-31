@@ -18,7 +18,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <unordered_map>
 #include <unordered_set>
 
 namespace fs = std::filesystem;
@@ -294,7 +293,9 @@ int queue_delete_on_reboot(const std::vector<std::string>& paths) {
     int queued = 0;
     std::error_code ec;
 
+    constexpr size_t kMaxRebootEntries = 20000;
     for (const std::string& p_utf8 : paths) {
+        if (is_protected_path_utf8(p_utf8)) continue;
         std::wstring wp = utf8_to_wide(p_utf8);
         if (wp.size() <= 5) continue;
         fs::path root(wp);
@@ -307,7 +308,7 @@ int queue_delete_on_reboot(const std::vector<std::string>& paths) {
 
             fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
             fs::recursive_directory_iterator end;
-            for (; !ec && it != end; it.increment(ec)) {
+            for (; !ec && it != end && (dirs.size() + files.size()) < kMaxRebootEntries; it.increment(ec)) {
                 DWORD attr = GetFileAttributesW(it->path().c_str());
                 if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT)) {
                     it.disable_recursion_pending();
@@ -607,8 +608,15 @@ bool set_windows_feature_enabled(const std::string& feature_name, bool enable, s
         out_error = "Failed to launch DISM (run as Admin).";
         return false;
     }
-    WaitForSingleObject(pi.hProcess, 60000);
+    DWORD wait_res = WaitForSingleObject(pi.hProcess, 60000);
     DWORD code = 1;
+    if (wait_res == WAIT_TIMEOUT) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        out_error = "DISM timed out after 60 seconds.";
+        return false;
+    }
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
@@ -634,8 +642,15 @@ bool remove_provisioned_appx(const std::string& package_name, std::string& out_e
         out_error = "Failed to launch PowerShell.";
         return false;
     }
-    WaitForSingleObject(pi.hProcess, 30000);
+    DWORD wait_res = WaitForSingleObject(pi.hProcess, 30000);
     DWORD code = 1;
+    if (wait_res == WAIT_TIMEOUT) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        out_error = "Remove-AppxProvisionedPackage timed out.";
+        return false;
+    }
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
