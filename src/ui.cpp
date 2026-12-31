@@ -3802,8 +3802,9 @@ void AppUI::draw_about_modal() {
 
         ImGui::Spacing();
         ImGui::TextWrapped(
-            "Lightweight, portable Windows uninstaller and cleanup suite built for speed, "
-            "boundary-safe residual removal, and zero runtime bloat."
+            "Fast, portable Windows uninstaller and cleanup suite. Detects apps across major "
+            "storefronts, removes leftovers with boundary-safe protection and automatic .reg "
+            "backups, and keeps your system clean with zero runtime bloat."
         );
         ImGui::Spacing();
 
