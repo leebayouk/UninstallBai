@@ -25,6 +25,15 @@ struct ScopedRegKey {
     ScopedRegKey& operator=(const ScopedRegKey&) = delete;
 };
 
+std::string read_bounded_file(const fs::path& p, size_t max_bytes = 512 * 1024) {
+    std::ifstream ifs{ p, std::ios::binary };
+    if (!ifs.is_open()) return {};
+    std::string out(max_bytes, '\0');
+    ifs.read(out.data(), static_cast<std::streamsize>(max_bytes));
+    out.resize(static_cast<size_t>(ifs.gcount()));
+    return out;
+}
+
 std::wstring read_reg_string(HKEY key, const wchar_t* value_name) {
     DWORD type = 0;
     DWORD size = 0;
@@ -156,10 +165,7 @@ void enumerate_store_apps(std::vector<InstalledApp>& out, std::unordered_set<std
         }
 
         std::string full_utf8 = wide_to_utf8(pkg_full);
-        if (full_utf8.find("Microsoft.VCLibs") != std::string::npos ||
-            full_utf8.find("Microsoft.NET.Native") != std::string::npos ||
-            full_utf8.find("Microsoft.UI.Xaml") != std::string::npos ||
-            full_utf8.find("Microsoft.WindowsAppRuntime") != std::string::npos) {
+        if (is_store_framework_package(full_utf8)) {
             continue;
         }
 
@@ -203,9 +209,8 @@ void enumerate_steam_and_epic_games(std::vector<InstalledApp>& out, std::unorder
             steam_libs.push_back(steam_path);
 
             fs::path vdf_path = fs::path(steam_path) / L"steamapps" / L"libraryfolders.vdf";
-            std::ifstream ifs{ vdf_path, std::ios::binary };
-            if (ifs.is_open()) {
-                std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            std::string content = read_bounded_file(vdf_path);
+            if (!content.empty()) {
                 size_t pos = 0;
                 while (true) {
                     pos = content.find("\"path\"", pos);
@@ -237,9 +242,8 @@ void enumerate_steam_and_epic_games(std::vector<InstalledApp>& out, std::unorder
             std::string fname = wide_to_utf8(entry.path().filename().wstring());
             if (fname.rfind("appmanifest_", 0) != 0 || !fname.ends_with(".acf")) continue;
 
-            std::ifstream ifs{ entry.path(), std::ios::binary };
-            if (!ifs.is_open()) continue;
-            std::string acf((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            std::string acf = read_bounded_file(entry.path(), 128 * 1024);
+            if (acf.empty()) continue;
 
             std::string appid = parse_vdf_value(acf, "appid");
             std::string name = parse_vdf_value(acf, "name");
@@ -287,9 +291,8 @@ void enumerate_steam_and_epic_games(std::vector<InstalledApp>& out, std::unorder
             if (!entry.is_regular_file(ec)) continue;
             if (to_lower_ascii(wide_to_utf8(entry.path().extension().wstring())) != ".item") continue;
 
-            std::ifstream ifs{ entry.path(), std::ios::binary };
-            if (!ifs.is_open()) continue;
-            std::string json((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            std::string json = read_bounded_file(entry.path(), 256 * 1024);
+            if (json.empty()) continue;
 
             std::string name = extract_json_string(json, "DisplayName");
             std::string loc = normalize_install_path(extract_json_string(json, "InstallLocation"));
@@ -376,9 +379,8 @@ void enumerate_steam_and_epic_games(std::vector<InstalledApp>& out, std::unorder
         fs::path installs_json = riot_root / L"RiotClientInstalls.json";
         std::string riot_client_exe;
         if (fs::exists(installs_json, ec)) {
-            std::ifstream ifs{ installs_json, std::ios::binary };
-            if (ifs.is_open()) {
-                std::string json((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            std::string json = read_bounded_file(installs_json, 128 * 1024);
+            if (!json.empty()) {
                 riot_client_exe = extract_json_string(json, "rc_live");
                 if (riot_client_exe.empty()) riot_client_exe = extract_json_string(json, "rc_default");
             }
@@ -442,9 +444,8 @@ void enumerate_steam_and_epic_games(std::vector<InstalledApp>& out, std::unorder
                 std::string name = wide_to_utf8(entry.path().filename().wstring());
                 std::string publisher = "Xbox / PC Game Pass";
                 std::string version;
-                std::ifstream ifs{ cfg, std::ios::binary };
-                if (ifs.is_open()) {
-                    std::string xml((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                std::string xml = read_bounded_file(cfg, 128 * 1024);
+                if (!xml.empty()) {
                     std::string dn = parse_xml_attr(xml, "DefaultDisplayName");
                     std::string pn = parse_xml_attr(xml, "PublisherDisplayName");
                     std::string ver = parse_xml_attr(xml, "Version");
@@ -541,9 +542,8 @@ void enumerate_package_managers(std::vector<InstalledApp>& out, std::unordered_s
 
             fs::path nuspec = entry.path() / (utf8_to_wide(pkg) + L".nuspec");
             if (fs::exists(nuspec, ec)) {
-                std::ifstream ifs{ nuspec, std::ios::binary };
-                if (ifs.is_open()) {
-                    std::string xml((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                std::string xml = read_bounded_file(nuspec, 128 * 1024);
+                if (!xml.empty()) {
                     std::string ver = parse_xml_tag_value(xml, "version");
                     std::string title = parse_xml_tag_value(xml, "title");
                     if (!ver.empty()) app.version = ver;

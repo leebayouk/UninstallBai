@@ -970,15 +970,6 @@ void AppUI::poll_async_tasks() {
         if (drive_filter_ != 0 && !drives.contains(drive_filter_)) {
             drive_filter_ = 0;
         }
-        if (!row_hover_anim_.empty()) {
-            std::unordered_set<std::string> live_ids;
-            live_ids.reserve(apps_.size());
-            for (const auto& a : apps_) live_ids.insert(a.id);
-            for (auto it = row_hover_anim_.begin(); it != row_hover_anim_.end(); ) {
-                if (!live_ids.contains(it->first)) it = row_hover_anim_.erase(it);
-                else ++it;
-            }
-        }
         if (!selected_id_.empty() && !(has_dropped_app_ && dropped_app_.id == selected_id_)) {
             bool still_exists = false;
             for (const auto& a : apps_) {
@@ -1024,6 +1015,23 @@ void AppUI::poll_async_tasks() {
                     }
                 }
             }
+        }
+    }
+
+    if (is_deleting_tool_item_ && tool_delete_future_.valid() &&
+        tool_delete_future_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        bool ok = tool_delete_future_.get();
+        is_deleting_tool_item_ = false;
+        if (ok) {
+            append_history(tool_delete_is_ext_ ? "Remove Extension" : "Delete Startup", tool_delete_history_target_, 0);
+            refresh_history();
+            push_toast((tool_delete_is_ext_ ? "Removed extension: " : "Removed startup entry: ") + tool_delete_label_, kSuccess);
+            if (tool_delete_is_ext_) refresh_extensions_async();
+            else refresh_startup_async();
+        } else {
+            push_toast(tool_delete_is_ext_
+                ? "Failed to remove extension (close browser first)."
+                : "Could not delete startup entry (try Admin).", kDanger);
         }
     }
 
@@ -1315,7 +1323,7 @@ bool AppUI::render(float dt) {
 
     bool animating = is_refreshing_ || is_scanning_leftovers_ || is_scanning_startup_ || is_scanning_ext_ ||
                      is_scanning_junk_ || is_checking_updates_ || is_downloading_update_ ||
-                     is_capturing_snap_ || is_scanning_features_ || is_running_feature_op_ || is_cleaning_items_ || is_killing_procs_ || is_queuing_reboot_ ||
+                     is_capturing_snap_ || is_scanning_features_ || is_running_feature_op_ || is_cleaning_items_ || is_killing_procs_ || is_queuing_reboot_ || is_deleting_tool_item_ ||
                      live_tracer_.is_running() || !sig_checking_id_.empty() ||
                      (active_uninstall_proc_ != nullptr) || !toasts_.empty();
     if (is_refreshing_ || is_downloading_update_ || is_scanning_junk_ || is_capturing_snap_ ||
@@ -1416,7 +1424,8 @@ bool AppUI::render(float dt) {
 
     ImGui::End();
 
-    for (auto& [id, v] : row_hover_anim_) {
+    for (int idx : filtered_indices_) {
+        float v = apps_[idx].hover_anim;
         if (v > 0.001f && v < 0.999f) {
             animating = true;
             break;
@@ -2180,7 +2189,7 @@ void AppUI::draw_app_cards(float dt, float drawer_width, float bottom_reserve) {
             ImGui::EndGroup();
 
             // Smooth card background & border
-            float& hover_t = row_hover_anim_[app.id];
+            float& hover_t = app.hover_anim;
             hover_t = exp_decay(hover_t, (card_hov || u_hov || f_hov || is_selected || is_batch) ? 1.0f : 0.0f, 18.0f, dt);
 
             ImVec4 bg_col = is_selected
@@ -2771,15 +2780,15 @@ void AppUI::draw_startup_view(float bottom_reserve) {
             }
         }
 
-        if (delete_idx >= 0) {
-            const auto& target = startup_items_[delete_idx];
-            if (delete_startup_item(target)) {
-                append_history("Delete Startup", target.name, 0);
-                push_toast("Removed startup entry: " + target.name, kSuccess);
-                startup_items_.erase(startup_items_.begin() + delete_idx);
-            } else {
-                push_toast("Could not delete startup entry (try Admin).", kDanger);
-            }
+        if (delete_idx >= 0 && !is_deleting_tool_item_) {
+            StartupItem target = startup_items_[delete_idx];
+            is_deleting_tool_item_ = true;
+            tool_delete_is_ext_ = false;
+            tool_delete_label_ = target.name;
+            tool_delete_history_target_ = target.name;
+            tool_delete_future_ = std::async(std::launch::async, [target = std::move(target)]() {
+                return delete_startup_item(target);
+            });
         }
         ImGui::EndTable();
     }
@@ -2857,15 +2866,16 @@ void AppUI::draw_extensions_view(float bottom_reserve) {
             }
         }
 
-        if (remove_idx >= 0) {
-            const auto& ext = extensions_[remove_idx];
-            if (remove_browser_extension(ext, settings_.use_recycle_bin)) {
-                append_history("Remove Extension", ext.browser + ": " + ext.name, 0);
-                push_toast("Removed extension: " + ext.name, kSuccess);
-                extensions_.erase(extensions_.begin() + remove_idx);
-            } else {
-                push_toast("Failed to remove extension (close browser first).", kDanger);
-            }
+        if (remove_idx >= 0 && !is_deleting_tool_item_) {
+            BrowserExtension ext = extensions_[remove_idx];
+            bool use_bin = settings_.use_recycle_bin;
+            is_deleting_tool_item_ = true;
+            tool_delete_is_ext_ = true;
+            tool_delete_label_ = ext.name;
+            tool_delete_history_target_ = ext.browser + ": " + ext.name;
+            tool_delete_future_ = std::async(std::launch::async, [ext = std::move(ext), use_bin]() {
+                return remove_browser_extension(ext, use_bin);
+            });
         }
         ImGui::EndTable();
     }

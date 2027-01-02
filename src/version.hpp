@@ -2,8 +2,8 @@
 
 #define UB_VER_MAJOR 2
 #define UB_VER_MINOR 0
-#define UB_VER_PATCH 0
-#define UB_VER_STR   "2.0.0"
+#define UB_VER_PATCH 1
+#define UB_VER_STR   "2.0.1"
 
 #ifdef __cplusplus
 namespace ub {

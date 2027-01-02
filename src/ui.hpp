@@ -159,6 +159,11 @@ private:
     std::future<std::vector<BrowserExtension>> ext_future_;
     bool is_scanning_ext_ = false;
     bool ext_loaded_ = false;
+    std::future<bool> tool_delete_future_;
+    bool is_deleting_tool_item_ = false;
+    bool tool_delete_is_ext_ = false;
+    std::string tool_delete_label_;
+    std::string tool_delete_history_target_;
 
     // Pre/Post Install Snapshot state
     SystemSnapshot baseline_snap_;
@@ -259,7 +264,6 @@ private:
     float scan_bar_anim_ = 0.0f;
     float update_bar_anim_ = 0.0f;
     float shimmer_time_ = 0.0f;
-    std::unordered_map<std::string, float> row_hover_anim_;
     float top_btn_hover_[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
     float logo_hover_ = 0.0f;
     float sidebar_hover_[8] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };

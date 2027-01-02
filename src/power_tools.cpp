@@ -722,6 +722,7 @@ bool RealtimeInstallTracer::poll_new_items(std::vector<LeftoverItem>& out) {
 }
 
 void RealtimeInstallTracer::watch_dir_loop(std::wstring root_dir, std::string label) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     HANDLE dir_h = CreateFileW(
         root_dir.c_str(),
         FILE_LIST_DIRECTORY,
@@ -754,7 +755,7 @@ void RealtimeInstallTracer::watch_dir_loop(std::wstring root_dir, std::string la
             FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_FILE_NAME,
             &bytes, &ov, nullptr
         );
-        if (!ok) break;
+        if (!ok && GetLastError() != ERROR_IO_PENDING) break;
 
         DWORD wait = WaitForMultipleObjects(2, wait_handles, FALSE, INFINITE);
         if (wait == WAIT_OBJECT_0) {
@@ -802,6 +803,7 @@ void RealtimeInstallTracer::watch_dir_loop(std::wstring root_dir, std::string la
 }
 
 void RealtimeInstallTracer::watch_reg_loop(HKEY root, std::wstring subkey, REGSAM view, std::string label) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     HKEY hkey = nullptr;
     if (RegOpenKeyExW(root, subkey.c_str(), 0, KEY_READ | KEY_NOTIFY | view, &hkey) != ERROR_SUCCESS) {
         return;

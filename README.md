@@ -7,7 +7,7 @@
 [![Latest Release](https://img.shields.io/github/v/release/leebayouk/UninstallBai?style=flat-square&color=3b9eff)](https://github.com/leebayouk/UninstallBai/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-1f2937?style=flat-square)](https://github.com/leebayouk/UninstallBai/releases/latest)
 [![Stack](https://img.shields.io/badge/C%2B%2B20-Win32%20%2B%20D3D11%20%2B%20ImGui-1f2937?style=flat-square)](CMakeLists.txt)
-[![Tests](https://img.shields.io/badge/CTest-187%20checks-22c55e?style=flat-square)](tests/logic_tests.cpp)
+[![Tests](https://img.shields.io/badge/CTest-193%20checks-22c55e?style=flat-square)](tests/logic_tests.cpp)
 
 <br>
 
@@ -73,8 +73,8 @@ Pushing a version tag triggers GitHub Actions to compile `UninstallBai.exe`, run
 
 ```powershell
 git add .
-git commit -m "Release v2.0.0"
+git commit -m "Release v2.0.1"
 git push origin main
-git tag v2.0.0
-git push origin v2.0.0
+git tag v2.0.1
+git push origin v2.0.1
 ```

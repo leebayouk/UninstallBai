@@ -999,4 +999,30 @@ inline void clamp_window_rect_to_work_area(
     out_y = std::clamp(y, work_t, work_b - out_h);
 }
 
+
+inline bool is_store_framework_package(std::string_view package_full_name) {
+    static const char* kFrameworkPrefixes[] = {
+        "Microsoft.VCLibs",
+        "Microsoft.NET.Native",
+        "Microsoft.UI.Xaml",
+        "Microsoft.WindowsAppRuntime",
+        "Microsoft.DirectXRuntime",
+        "Microsoft.Services.Store.Engagement",
+        "Microsoft.Advertising",
+        "Microsoft.LanguageExperiencePack",
+        "Microsoft.WinJS",
+        "Microsoft.WebMediaExtensions",
+        "Microsoft.HEIFImageExtension",
+        "Microsoft.VP9VideoExtensions",
+        "Microsoft.WebpImageExtension",
+        "Microsoft.RawImageExtension"
+    };
+    for (const char* prefix : kFrameworkPrefixes) {
+        if (package_full_name.find(prefix) != std::string_view::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace ub

@@ -67,6 +67,7 @@ target_compile_definitions(UninstallBai PRIVATE
     _UNICODE
     NOMINMAX
     WIN32_LEAN_AND_MEAN
+    IMGUI_DISABLE_OBSOLETE_FUNCTIONS
 )
 
 add_executable(UninstallBaiTests
@@ -77,7 +78,7 @@ add_test(NAME UninstallBaiLogicTests COMMAND UninstallBaiTests)
 if(MSVC)
     target_compile_options(UninstallBai PRIVATE
         /W4 /permissive- /utf-8
-        $<$<CONFIG:Release>:/O2 /GL>
+        $<$<CONFIG:Release>:/O2 /GL /Gw /Gy /Zc:inline>
     )
     target_link_options(UninstallBai PRIVATE
         $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>

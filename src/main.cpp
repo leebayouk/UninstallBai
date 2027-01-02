@@ -36,6 +36,8 @@ struct D3DContext {
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<IDXGISwapChain1> swap_chain;
     ComPtr<ID3D11RenderTargetView> rtv;
+    HANDLE frame_waitable = nullptr;
+    UINT swap_chain_flags = 0;
     UINT pending_w = 0;
     UINT pending_h = 0;
     bool occluded = false;
@@ -75,9 +77,21 @@ struct D3DContext {
         desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
         desc.BufferCount = 2;
         desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        desc.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
 
-        if (FAILED(factory->CreateSwapChainForHwnd(device.Get(), hwnd, &desc, nullptr, nullptr, &swap_chain))) {
-            return false;
+        if (SUCCEEDED(factory->CreateSwapChainForHwnd(device.Get(), hwnd, &desc, nullptr, nullptr, &swap_chain))) {
+            swap_chain_flags = desc.Flags;
+            ComPtr<IDXGISwapChain2> sc2;
+            if (SUCCEEDED(swap_chain.As(&sc2))) {
+                sc2->SetMaximumFrameLatency(1);
+                frame_waitable = sc2->GetFrameLatencyWaitableObject();
+            }
+        } else {
+            desc.Flags = 0;
+            swap_chain_flags = 0;
+            if (FAILED(factory->CreateSwapChainForHwnd(device.Get(), hwnd, &desc, nullptr, nullptr, &swap_chain))) {
+                return false;
+            }
         }
 
         factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
@@ -95,13 +109,18 @@ struct D3DContext {
     void resize_if_needed() {
         if (pending_w == 0 || pending_h == 0) return;
         rtv.Reset();
-        HRESULT hr = swap_chain->ResizeBuffers(0, pending_w, pending_h, DXGI_FORMAT_UNKNOWN, 0);
+        HRESULT hr = swap_chain->ResizeBuffers(0, pending_w, pending_h, DXGI_FORMAT_UNKNOWN, swap_chain_flags);
         pending_w = 0;
         pending_h = 0;
         if (SUCCEEDED(hr)) create_rtv();
     }
 
     void shutdown() {
+        if (frame_waitable) {
+            CloseHandle(frame_waitable);
+            frame_waitable = nullptr;
+        }
+        swap_chain_flags = 0;
         rtv.Reset();
         swap_chain.Reset();
         if (context) {
@@ -119,6 +138,17 @@ struct D3DContext {
 D3DContext g_d3d;
 std::wstring g_pending_drop_path;
 float g_pending_dpi_scale = 0.0f;
+
+void set_minimized_efficiency(bool minimized) {
+    PROCESS_POWER_THROTTLING_STATE state{};
+    state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    state.StateMask = minimized ? PROCESS_POWER_THROTTLING_EXECUTION_SPEED : 0;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
+    if (minimized) {
+        SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+    }
+}
 
 void apply_rounded_window_frame(HWND hwnd) {
     if (!hwnd) return;
@@ -446,6 +476,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     auto last_time = std::chrono::steady_clock::now();
     bool running = true;
     int idle_frames = 0;
+    bool was_minimized = false;
 
     while (running) {
         MSG msg{};
@@ -478,9 +509,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         }
 
         if (IsIconic(hwnd)) {
+            if (!was_minimized) {
+                was_minimized = true;
+                set_minimized_efficiency(true);
+            }
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 250, QS_ALLINPUT);
             last_time = std::chrono::steady_clock::now();
             continue;
+        }
+        if (was_minimized) {
+            was_minimized = false;
+            set_minimized_efficiency(false);
         }
 
         if (g_d3d.occluded && g_d3d.swap_chain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) {
@@ -500,6 +539,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         float dt = std::chrono::duration<float>(now - last_time).count();
         last_time = now;
         if (dt > 0.05f) dt = 0.05f;
+
+        if (g_d3d.frame_waitable) {
+            WaitForSingleObject(g_d3d.frame_waitable, 100);
+        }
 
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();

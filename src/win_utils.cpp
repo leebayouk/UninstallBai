@@ -71,17 +71,40 @@ bool delete_path_shell(std::wstring path, bool recycle) {
     }
     if (path.empty()) return false;
 
+    // Treat already-removed paths as success for both Recycle Bin and permanent deletes
+    std::error_code ec;
+    std::filesystem::path p(path);
+    if (!std::filesystem::exists(p, ec)) return true;
+
     // Permanent deletes bypass Shell/COM completely so worker threads never hang on Shell proxies
     if (!recycle) {
-        std::error_code ec;
-        std::filesystem::path p(path);
-        if (!std::filesystem::exists(p, ec)) return true;
         DWORD attr = GetFileAttributesW(path.c_str());
         if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_READONLY)) {
             SetFileAttributesW(path.c_str(), attr & ~FILE_ATTRIBUTE_READONLY);
         }
         std::filesystem::remove_all(p, ec);
         if (!ec && !std::filesystem::exists(p, ec)) return true;
+
+        // Retry once after stripping read-only attributes inside the directory tree
+        if (std::filesystem::is_directory(p, ec)) {
+            int cleared = 0;
+            std::filesystem::recursive_directory_iterator it(p, std::filesystem::directory_options::skip_permission_denied, ec);
+            std::filesystem::recursive_directory_iterator end;
+            for (; !ec && it != end && cleared < 10000; it.increment(ec)) {
+                DWORD ea = GetFileAttributesW(it->path().c_str());
+                if (ea != INVALID_FILE_ATTRIBUTES && (ea & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                    it.disable_recursion_pending();
+                    continue;
+                }
+                if (ea != INVALID_FILE_ATTRIBUTES && (ea & FILE_ATTRIBUTE_READONLY)) {
+                    SetFileAttributesW(it->path().c_str(), ea & ~FILE_ATTRIBUTE_READONLY);
+                    ++cleared;
+                }
+            }
+            ec.clear();
+            std::filesystem::remove_all(p, ec);
+            if (!ec && !std::filesystem::exists(p, ec)) return true;
+        }
     }
 
     // Ensure STA COM is initialized on worker threads before calling SHFileOperationW
@@ -101,7 +124,8 @@ bool delete_path_shell(std::wstring path, bool recycle) {
     int res = SHFileOperationW(&op);
 
     if (com_init) CoUninitialize();
-    return res == 0 && !op.fAnyOperationsAborted;
+    if (res == 0 && !op.fAnyOperationsAborted) return true;
+    return !std::filesystem::exists(p, ec);
 }
 
 bool get_normal_window_rect(HWND hwnd, int& out_x, int& out_y, int& out_w, int& out_h) {

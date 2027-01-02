@@ -32,7 +32,6 @@ struct InstalledApp {
     std::string reg_subkey;
     std::string appx_package_full_name;
     std::string winget_id;
-    std::string available_version;
     std::string formatted_date;
     std::string formatted_size;
     std::string name_lower;
@@ -46,6 +45,7 @@ struct InstalledApp {
     bool is_protected = false;
     bool selected_batch = false;
     bool size_from_disk = false;
+    float hover_anim = 0.0f;
 
     std::string hive_label() const {
         switch (hive) {

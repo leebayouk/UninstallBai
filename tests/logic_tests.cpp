@@ -354,6 +354,16 @@ void test_v200_core_helpers() {
     EXPECT(ox == 720 && oy == 240 && ow == 1200 && oh == 800);
 }
 
+
+void test_v201_framework_filter() {
+    EXPECT(ub::is_store_framework_package("Microsoft.VCLibs.140.00_14.0.33519.0_x64__8wekyb3d8bbwe"));
+    EXPECT(ub::is_store_framework_package("Microsoft.WindowsAppRuntime.1.6_6000.318.2202.0_x64__8wekyb3d8bbwe"));
+    EXPECT(ub::is_store_framework_package("Microsoft.DirectXRuntime_9.29.1974.0_x64__8wekyb3d8bbwe"));
+    EXPECT(ub::is_store_framework_package("Microsoft.HEIFImageExtension_1.1.861.0_x64__8wekyb3d8bbwe"));
+    EXPECT(!ub::is_store_framework_package("SpotifyAB.SpotifyMusic_1.2.48.0_x64__zpdnekdrzrea0"));
+    EXPECT(!ub::is_store_framework_package("Microsoft.WindowsTerminal_1.21.2911.0_x64__8wekyb3d8bbwe"));
+}
+
 } // namespace
 
 int main() {
@@ -374,6 +384,7 @@ int main() {
     test_v137_registry_cleaner_helpers();
     test_v1311_audit_guards();
     test_v200_core_helpers();
+    test_v201_framework_filter();
 
     std::cout << "UninstallBaiLogicTests: " << g_passed << " passed, " << g_failed << " failed.\n";
     return g_failed == 0 ? 0 : 1;
