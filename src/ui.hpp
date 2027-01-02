@@ -70,7 +70,9 @@ private:
     void handle_shortcuts();
 
     void toggle_app_protected(InstalledApp& app);
+    void flush_dirty_note();
     void sync_note_buffer(const std::string& app_id);
+    void proceed_pending_action();
     void request_uninstall(const InstalledApp& app, bool quiet);
     void request_winget_uninstall(const InstalledApp& app);
     void request_force_remove(const InstalledApp& app);
@@ -135,6 +137,7 @@ private:
     char leftover_filter_buf_[128]{};
     char note_buf_[256]{};
     std::string note_synced_id_;
+    bool note_dirty_ = false;
     char custom_dir_buf_[260]{};
 
     AppFilter filter_ = AppFilter::All;
@@ -192,10 +195,14 @@ private:
     InstalledApp pending_action_app_;
     PendingActionKind pending_action_kind_ = PendingActionKind::None;
     std::vector<RunningProcInfo> blocking_procs_;
+    std::future<int> kill_future_;
+    bool is_killing_procs_ = false;
 
     // Delete-on-reboot modal state
     bool reboot_modal_open_ = false;
     std::vector<std::string> locked_delete_paths_;
+    std::future<int> reboot_future_;
+    bool is_queuing_reboot_ = false;
 
     // Digital signature cache & async verifier
     std::unordered_map<std::string, SignatureInfo> sig_cache_;

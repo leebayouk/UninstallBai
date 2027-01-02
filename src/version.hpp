@@ -1,9 +1,9 @@
 #pragma once
 
-#define UB_VER_MAJOR 1
-#define UB_VER_MINOR 3
-#define UB_VER_PATCH 11
-#define UB_VER_STR   "1.3.11"
+#define UB_VER_MAJOR 2
+#define UB_VER_MINOR 0
+#define UB_VER_PATCH 0
+#define UB_VER_STR   "2.0.0"
 
 #ifdef __cplusplus
 namespace ub {

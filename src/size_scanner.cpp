@@ -9,7 +9,6 @@
 #include <filesystem>
 #include <fstream>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace fs = std::filesystem;
 
@@ -18,60 +17,10 @@ namespace ub {
 namespace {
 
 bool is_unsafe_size_root(const std::wstring& wpath) {
-    std::string lower = to_lower_ascii(wide_to_utf8(wpath));
-    while (lower.size() > 3 && (lower.back() == '\\' || lower.back() == '/')) {
-        lower.pop_back();
-    }
-    if (lower.size() <= 5) return true;
-
-    std::string tail = (lower.size() >= 2 && lower[1] == ':') ? lower.substr(2) : lower;
-    static const std::unordered_set<std::string> kBlockedExact = {
-        "\\windows", "\\windows\\system32", "\\windows\\syswow64",
-        "\\program files", "\\program files (x86)",
-        "\\program files\\common files", "\\program files (x86)\\common files",
-        "\\program files\\windowsapps",
-        "\\programdata", "\\programdata\\package cache",
-        "\\users", "\\perflogs", "\\recovery"
-    };
-    if (kBlockedExact.contains(tail)) return true;
-
-    if (lower.find("\\windows\\system32") != std::string::npos ||
-        lower.find("\\windows\\syswow64") != std::string::npos ||
-        lower.find("\\windows\\winsxs") != std::string::npos ||
-        lower.find("\\programdata\\package cache") != std::string::npos) {
-        return true;
-    }
-    return false;
-}
-
-std::wstring extract_exe_path(const std::string& raw_utf8) {
-    if (raw_utf8.empty()) return {};
-    std::wstring s = utf8_to_wide(raw_utf8);
-    s = expand_env_w(s);
-
-    // Strip trailing icon index ",0" if present
-    size_t comma = s.rfind(L',');
-    if (comma != std::wstring::npos && comma + 1 < s.size()) {
-        wchar_t ch = s[comma + 1];
-        if (ch == L'-' || iswdigit(ch)) {
-            s = s.substr(0, comma);
-        }
-    }
-
-    std::wstring path;
-    while (!s.empty() && s.front() == L' ') s.erase(s.begin());
-    if (!s.empty() && s.front() == L'"') {
-        size_t q = s.find(L'"', 1);
-        if (q != std::wstring::npos) path = s.substr(1, q - 1);
-    } else {
-        std::wstring lower = s;
-        for (wchar_t& c : lower) c = static_cast<wchar_t>(towlower(c));
-        size_t exe = lower.find(L".exe");
-        if (exe != std::wstring::npos) {
-            path = s.substr(0, exe + 4);
-        }
-    }
-    return path;
+    std::string utf8 = wide_to_utf8(wpath);
+    if (is_protected_path_utf8(utf8)) return true;
+    std::string lower = normalize_path_key(utf8);
+    return lower.find("\\programdata\\package cache") != std::string::npos;
 }
 
 bool is_dedicated_app_parent(const fs::path& dir) {
@@ -96,10 +45,11 @@ std::wstring resolve_scan_dir(const InstalledApp& app) {
         }
     }
 
-    // Safe fallback for apps with blank InstallLocation (e.g. Dev-C++, portable/NSIS apps)
     const std::string* candidates[2] = { &app.display_icon, &app.uninstall_string };
     for (const std::string* src : candidates) {
-        std::wstring exe = extract_exe_path(*src);
+        if (src->empty()) continue;
+        std::string expanded = wide_to_utf8(expand_env_w(utf8_to_wide(*src)));
+        std::wstring exe = utf8_to_wide(extract_exe_path_utf8(expanded, false));
         if (exe.empty()) continue;
 
         fs::path p(exe);
@@ -193,7 +143,6 @@ uint64_t measure_dir_bytes(const std::wstring& root, const std::atomic<bool>& ca
     return total_bytes;
 }
 
-
 uint64_t get_dir_mtime(const std::wstring& dir) {
     WIN32_FILE_ATTRIBUTE_DATA fad{};
     if (!GetFileAttributesExW(dir.c_str(), GetFileExInfoStandard, &fad)) return 0;
@@ -234,22 +183,33 @@ void save_size_cache(const std::unordered_map<std::string, SizeCacheEntry>& map)
 } // namespace
 
 SizeScanner::~SizeScanner() {
-    stop();
-}
-
-void SizeScanner::stop() {
     cancel_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        shutdown_ = true;
+        has_pending_ = false;
+        pending_tasks_.clear();
+        queue_.clear();
+    }
+    cv_.notify_all();
     if (worker_.joinable()) {
         worker_.join();
     }
+}
+
+void SizeScanner::stop() {
+    generation_.fetch_add(1, std::memory_order_acq_rel);
+    cancel_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        has_pending_ = false;
+        pending_tasks_.clear();
+        queue_.clear();
+    }
     running_.store(false, std::memory_order_release);
-    std::lock_guard<std::mutex> lock(mutex_);
-    queue_.clear();
 }
 
 void SizeScanner::start(const std::vector<InstalledApp>& apps) {
-    stop();
-
     std::vector<Task> tasks;
     tasks.reserve(64);
 
@@ -261,64 +221,109 @@ void SizeScanner::start(const std::vector<InstalledApp>& apps) {
         }
     }
 
+    generation_.fetch_add(1, std::memory_order_acq_rel);
+    cancel_.store(true, std::memory_order_release);
+
     if (tasks.empty()) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            has_pending_ = false;
+            pending_tasks_.clear();
+            queue_.clear();
+        }
         completed_.store(0, std::memory_order_relaxed);
         total_.store(0, std::memory_order_relaxed);
         running_.store(false, std::memory_order_release);
         return;
     }
 
-    cancel_.store(false, std::memory_order_release);
     completed_.store(0, std::memory_order_relaxed);
     total_.store(static_cast<int>(tasks.size()), std::memory_order_relaxed);
     running_.store(true, std::memory_order_release);
 
-    worker_ = std::thread(&SizeScanner::worker_loop, this, std::move(tasks));
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        queue_.clear();
+        pending_tasks_ = std::move(tasks);
+        has_pending_ = true;
+        if (!worker_.joinable()) {
+            shutdown_ = false;
+            worker_ = std::thread(&SizeScanner::worker_loop, this);
+        }
+    }
+    cv_.notify_one();
 }
 
-void SizeScanner::worker_loop(std::vector<Task> tasks) {
+void SizeScanner::worker_loop() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 
-    auto disk_cache = load_size_cache();
-    bool cache_dirty = false;
+    for (;;) {
+        std::vector<Task> tasks;
+        uint64_t my_gen = 0;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_.wait(lock, [this]() { return shutdown_ || has_pending_; });
+            if (shutdown_) break;
+            tasks = std::move(pending_tasks_);
+            has_pending_ = false;
+            my_gen = generation_.load(std::memory_order_acquire);
+            cancel_.store(false, std::memory_order_release);
+        }
 
-    for (const auto& task : tasks) {
-        if (cancel_.load(std::memory_order_acquire)) break;
+        auto disk_cache = load_size_cache();
+        bool cache_dirty = false;
 
-        std::string key = to_lower_ascii(wide_to_utf8(task.dir));
-        uint64_t mtime = get_dir_mtime(task.dir);
-        auto it = disk_cache.find(key);
-        if (mtime > 0 && it != disk_cache.end() && it->second.mtime == mtime && it->second.size_kb > 0) {
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                queue_.push_back(SizeResult{ task.id, it->second.size_kb });
+        for (const auto& task : tasks) {
+            if (cancel_.load(std::memory_order_acquire) ||
+                generation_.load(std::memory_order_acquire) != my_gen) {
+                break;
+            }
+
+            std::string key = to_lower_ascii(wide_to_utf8(task.dir));
+            uint64_t mtime = get_dir_mtime(task.dir);
+            auto it = disk_cache.find(key);
+            if (mtime > 0 && it != disk_cache.end() && it->second.mtime == mtime && it->second.size_kb > 0) {
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (generation_.load(std::memory_order_acquire) == my_gen) {
+                        queue_.push_back(SizeResult{ task.id, it->second.size_kb });
+                    }
+                }
+                completed_.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
+
+            uint64_t bytes = measure_dir_bytes(task.dir, cancel_);
+            if (cancel_.load(std::memory_order_acquire) ||
+                generation_.load(std::memory_order_acquire) != my_gen) {
+                break;
+            }
+
+            uint64_t kb = (bytes > 0) ? std::max<uint64_t>(1ULL, (bytes + 512ULL) / 1024ULL) : 0ULL;
+            if (kb > 0) {
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (generation_.load(std::memory_order_acquire) == my_gen) {
+                        queue_.push_back(SizeResult{ task.id, kb });
+                    }
+                }
+                if (mtime > 0) {
+                    disk_cache[key] = SizeCacheEntry{ mtime, kb };
+                    cache_dirty = true;
+                }
             }
             completed_.fetch_add(1, std::memory_order_relaxed);
-            continue;
         }
 
-        uint64_t bytes = measure_dir_bytes(task.dir, cancel_);
-        if (cancel_.load(std::memory_order_acquire)) break;
-
-        uint64_t kb = (bytes > 0) ? std::max<uint64_t>(1ULL, (bytes + 512ULL) / 1024ULL) : 0ULL;
-        if (kb > 0) {
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                queue_.push_back(SizeResult{ task.id, kb });
-            }
-            if (mtime > 0) {
-                disk_cache[key] = SizeCacheEntry{ mtime, kb };
-                cache_dirty = true;
-            }
+        // Persist already-measured folder sizes even when preempted by a refresh
+        if (cache_dirty) {
+            save_size_cache(disk_cache);
         }
-        completed_.fetch_add(1, std::memory_order_relaxed);
-    }
 
-    if (cache_dirty && !cancel_.load(std::memory_order_acquire)) {
-        save_size_cache(disk_cache);
+        if (generation_.load(std::memory_order_acquire) == my_gen) {
+            running_.store(false, std::memory_order_release);
+        }
     }
-
-    running_.store(false, std::memory_order_release);
 }
 
 bool SizeScanner::poll_results(std::vector<SizeResult>& out) {

@@ -10,6 +10,9 @@
 namespace ub {
 
 struct AppSettings {
+    bool has_window_pos = false;
+    int window_x = 0;
+    int window_y = 0;
     int window_w = 1140;
     int window_h = 720;
     int drawer_w = 395;

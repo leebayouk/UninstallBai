@@ -312,6 +312,48 @@ void test_v1311_audit_guards() {
     EXPECT(ub::normalize_path_key("C:/Program Files/Demo///") == "c:\\program files\\demo");
 }
 
+
+void test_v200_core_helpers() {
+    // Version formatting without double 'v'
+    EXPECT(ub::format_version_display("").empty());
+    EXPECT(ub::format_version_display("2.4.2") == "v2.4.2");
+    EXPECT(ub::format_version_display("v2.4.2") == "v2.4.2");
+    EXPECT(ub::format_version_display("V1.0.0") == "V1.0.0");
+
+    // Unified .exe path extractor
+    EXPECT(ub::extract_exe_path_utf8("\"C:\\Program Files\\App\\app.exe\",0", true) == "C:\\Program Files\\App\\app.exe");
+    EXPECT(ub::extract_exe_path_utf8("C:\\Program Files\\App\\uninst.exe /S", true) == "C:\\Program Files\\App\\uninst.exe");
+    EXPECT(ub::extract_exe_path_utf8("C:\\Windows\\System32\\msiexec.exe /x {1234}", true).empty());
+    EXPECT(ub::extract_exe_path_utf8("C:\\Windows\\System32\\msiexec.exe /x {1234}", false) == "C:\\Windows\\System32\\msiexec.exe");
+
+    // Unquoted path quoting for CreateProcessW safety
+    EXPECT(ub::quote_unquoted_exe_command("C:\\Program Files\\My App\\uninst.exe /S") == "\"C:\\Program Files\\My App\\uninst.exe\" /S");
+    EXPECT(ub::quote_unquoted_exe_command("\"C:\\Program Files\\My App\\uninst.exe\" /S") == "\"C:\\Program Files\\My App\\uninst.exe\" /S");
+    EXPECT(ub::quote_unquoted_exe_command("C:\\Tools\\uninst.exe /S") == "C:\\Tools\\uninst.exe /S");
+
+    // Sort comparators always sink unknown sizes/dates to bottom
+    EXPECT(ub::compare_optional_size_kb(500, 0, true));
+    EXPECT(ub::compare_optional_size_kb(500, 0, false));
+    EXPECT(!ub::compare_optional_size_kb(0, 500, true));
+    EXPECT(!ub::compare_optional_size_kb(0, 500, false));
+    EXPECT(ub::compare_optional_size_kb(100, 200, true));
+    EXPECT(ub::compare_optional_size_kb(200, 100, false));
+
+    EXPECT(ub::compare_optional_date("2026-01-01", "-", true));
+    EXPECT(ub::compare_optional_date("2026-01-01", "-", false));
+    EXPECT(!ub::compare_optional_date("-", "2026-01-01", true));
+    EXPECT(!ub::compare_optional_date("", "2026-01-01", false));
+    EXPECT(ub::compare_optional_date("2025-12-01", "2026-01-01", true));
+    EXPECT(ub::compare_optional_date("2026-01-01", "2025-12-01", false));
+
+    // Window rect clamping to visible work area
+    int ox = 0, oy = 0, ow = 0, oh = 0;
+    ub::clamp_window_rect_to_work_area(-200, -100, 1200, 800, 0, 0, 1920, 1040, 880, 520, ox, oy, ow, oh);
+    EXPECT(ox == 0 && oy == 0 && ow == 1200 && oh == 800);
+    ub::clamp_window_rect_to_work_area(1500, 900, 1200, 800, 0, 0, 1920, 1040, 880, 520, ox, oy, ow, oh);
+    EXPECT(ox == 720 && oy == 240 && ow == 1200 && oh == 800);
+}
+
 } // namespace
 
 int main() {
@@ -331,6 +373,7 @@ int main() {
     test_v134_force_remove_safety();
     test_v137_registry_cleaner_helpers();
     test_v1311_audit_guards();
+    test_v200_core_helpers();
 
     std::cout << "UninstallBaiLogicTests: " << g_passed << " passed, " << g_failed << " failed.\n";
     return g_failed == 0 ? 0 : 1;

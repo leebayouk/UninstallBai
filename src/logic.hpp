@@ -895,4 +895,108 @@ inline std::string extract_registry_file_target(std::string_view raw_value) {
     return s;
 }
 
+
+inline std::string format_version_display(std::string_view ver) {
+    std::string trimmed = trim_copy(ver);
+    if (trimmed.empty()) return {};
+    if (trimmed[0] == 'v' || trimmed[0] == 'V') return trimmed;
+    return "v" + trimmed;
+}
+
+inline std::string extract_exe_path_utf8(std::string_view raw, bool reject_system_hosts) {
+    std::string s = trim_copy(raw);
+    if (s.empty()) return {};
+
+    // Strip trailing icon index (e.g. ",0" or ",-101")
+    size_t comma = s.rfind(',');
+    if (comma != std::string::npos && comma + 1 < s.size()) {
+        std::string idx_part = trim_copy(std::string_view(s).substr(comma + 1));
+        if (!idx_part.empty() && (idx_part[0] == '-' || std::isdigit(static_cast<unsigned char>(idx_part[0])))) {
+            s.resize(comma);
+            s = trim_copy(s);
+        }
+    }
+
+    std::string path;
+    if (!s.empty() && s.front() == '"') {
+        size_t q = s.find('"', 1);
+        if (q != std::string::npos) {
+            path = s.substr(1, q - 1);
+        } else {
+            path = s.substr(1);
+        }
+    } else {
+        std::string lower = to_lower_ascii(s);
+        size_t exe = lower.find(".exe");
+        if (exe != std::string::npos) {
+            path = s.substr(0, exe + 4);
+        }
+    }
+
+    path = trim_copy(path);
+    if (path.empty()) return {};
+
+    if (reject_system_hosts) {
+        std::string low = to_lower_ascii(path);
+        if (low.find("msiexec.exe") != std::string::npos ||
+            low.find("cmd.exe") != std::string::npos ||
+            low.find("powershell.exe") != std::string::npos ||
+            low.find("rundll32.exe") != std::string::npos) {
+            return {};
+        }
+    }
+    return path;
+}
+
+inline std::string quote_unquoted_exe_command(std::string_view cmd) {
+    std::string s = trim_copy(cmd);
+    if (s.empty() || s.front() == '"') return s;
+
+    std::string lower = to_lower_ascii(s);
+    size_t exe_pos = lower.find(".exe");
+    if (exe_pos == std::string::npos) return s;
+
+    size_t end_exe = exe_pos + 4;
+    if (end_exe < s.size() && s[end_exe] != ' ' && s[end_exe] != '\t') {
+        return s;
+    }
+
+    std::string exe_part = s.substr(0, end_exe);
+    if (exe_part.find(' ') == std::string::npos) return s;
+
+    std::string rest = (end_exe < s.size()) ? s.substr(end_exe) : std::string{};
+    return "\"" + exe_part + "\"" + rest;
+}
+
+inline bool compare_optional_size_kb(uint64_t a, uint64_t b, bool asc) {
+    if (a == 0 && b == 0) return false;
+    if (a == 0) return false;
+    if (b == 0) return true;
+    return asc ? (a < b) : (a > b);
+}
+
+inline bool compare_optional_date(std::string_view a, std::string_view b, bool asc) {
+    bool a_missing = (a.empty() || a == "-");
+    bool b_missing = (b.empty() || b == "-");
+    if (a_missing && b_missing) return false;
+    if (a_missing) return false;
+    if (b_missing) return true;
+    int cmp = a.compare(b);
+    return asc ? (cmp < 0) : (cmp > 0);
+}
+
+inline void clamp_window_rect_to_work_area(
+    int x, int y, int w, int h,
+    int work_l, int work_t, int work_r, int work_b,
+    int min_w, int min_h,
+    int& out_x, int& out_y, int& out_w, int& out_h
+) {
+    int work_w = std::max(1, work_r - work_l);
+    int work_h = std::max(1, work_b - work_t);
+    out_w = std::clamp(w, std::min(min_w, work_w), work_w);
+    out_h = std::clamp(h, std::min(min_h, work_h), work_h);
+    out_x = std::clamp(x, work_l, work_r - out_w);
+    out_y = std::clamp(y, work_t, work_b - out_h);
+}
+
 } // namespace ub

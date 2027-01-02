@@ -47,36 +47,8 @@ std::wstring query_process_image_path(DWORD pid) {
 
 std::wstring extract_first_exe(const std::string& raw_utf8) {
     if (raw_utf8.empty()) return {};
-    std::wstring s = utf8_to_wide(raw_utf8);
-    s = expand_env_w(s);
-
-    size_t comma = s.rfind(L',');
-    if (comma != std::wstring::npos && comma + 1 < s.size()) {
-        wchar_t ch = s[comma + 1];
-        if (ch == L'-' || iswdigit(ch)) s = s.substr(0, comma);
-    }
-
-    while (!s.empty() && s.front() == L' ') s.erase(s.begin());
-    std::wstring path;
-    if (!s.empty() && s.front() == L'"') {
-        size_t q = s.find(L'"', 1);
-        if (q != std::wstring::npos) path = s.substr(1, q - 1);
-    } else {
-        std::wstring lower = s;
-        for (wchar_t& c : lower) c = static_cast<wchar_t>(towlower(c));
-        size_t exe = lower.find(L".exe");
-        if (exe != std::wstring::npos) path = s.substr(0, exe + 4);
-    }
-
-    std::wstring lower = path;
-    for (wchar_t& c : lower) c = static_cast<wchar_t>(towlower(c));
-    if (lower.find(L"msiexec.exe") != std::wstring::npos ||
-        lower.find(L"cmd.exe") != std::wstring::npos ||
-        lower.find(L"powershell.exe") != std::wstring::npos ||
-        lower.find(L"rundll32.exe") != std::wstring::npos) {
-        return {};
-    }
-    return path;
+    std::string expanded = wide_to_utf8(expand_env_w(utf8_to_wide(raw_utf8)));
+    return utf8_to_wide(extract_exe_path_utf8(expanded, true));
 }
 
 std::string query_signer_name(const std::wstring& exe_path) {

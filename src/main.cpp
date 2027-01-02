@@ -1,5 +1,6 @@
 // leebayouk
 #include "icon_cache.hpp"
+#include "logic.hpp"
 #include "power_tools.hpp"
 #include "resource.hpp"
 #include "settings.hpp"
@@ -99,6 +100,20 @@ struct D3DContext {
         pending_h = 0;
         if (SUCCEEDED(hr)) create_rtv();
     }
+
+    void shutdown() {
+        rtv.Reset();
+        swap_chain.Reset();
+        if (context) {
+            context->ClearState();
+            context->Flush();
+        }
+        context.Reset();
+        device.Reset();
+        pending_w = 0;
+        pending_h = 0;
+        occluded = false;
+    }
 };
 
 D3DContext g_d3d;
@@ -175,8 +190,8 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 bool in_caption_btns = (x >= rc.right - cap_w && y < rc.top + cap_h);
                 if (in_caption_btns) return HTCLIENT;
 
-                constexpr int kBorder = 5;
-                constexpr int kTopBorder = 3;
+                int kBorder = std::max(5, static_cast<int>(std::lround(6.0f * dpi_scale)));
+                int kTopBorder = std::max(3, static_cast<int>(std::lround(4.0f * dpi_scale)));
 
                 bool left   = (x >= rc.left && x < rc.left + kBorder);
                 bool right  = (x <= rc.right && x > rc.right - kBorder);
@@ -196,8 +211,10 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
-            mmi->ptMinTrackSize.x = 880;
-            mmi->ptMinTrackSize.y = 520;
+            float dpi_scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+            if (dpi_scale < 1.0f) dpi_scale = 1.0f;
+            mmi->ptMinTrackSize.x = static_cast<LONG>(std::lround(880.0f * dpi_scale));
+            mmi->ptMinTrackSize.y = static_cast<LONG>(std::lround(520.0f * dpi_scale));
             HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             MONITORINFO mi{};
             mi.cbSize = sizeof(mi);
@@ -332,11 +349,47 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
         win_title += L" [ADMIN]";
     }
 
+    int init_x = 0, init_y = 0;
+    int init_w = initial_settings.window_w;
+    int init_h = initial_settings.window_h;
+    {
+        HMONITOR mon = nullptr;
+        if (initial_settings.has_window_pos) {
+            RECT saved_rc{
+                initial_settings.window_x,
+                initial_settings.window_y,
+                initial_settings.window_x + init_w,
+                initial_settings.window_y + init_h
+            };
+            mon = MonitorFromRect(&saved_rc, MONITOR_DEFAULTTONEAREST);
+        } else {
+            POINT pt{};
+            GetCursorPos(&pt);
+            mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        }
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (mon && GetMonitorInfoW(mon, &mi)) {
+            int desired_x = initial_settings.has_window_pos
+                ? initial_settings.window_x
+                : (mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - init_w) / 2);
+            int desired_y = initial_settings.has_window_pos
+                ? initial_settings.window_y
+                : (mi.rcWork.top + ((mi.rcWork.bottom - mi.rcWork.top) - init_h) / 2);
+            ub::clamp_window_rect_to_work_area(
+                desired_x, desired_y, init_w, init_h,
+                mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom,
+                880, 520,
+                init_x, init_y, init_w, init_h
+            );
+        }
+    }
+
     DWORD style = WS_POPUP | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN;
     HWND hwnd = CreateWindowExW(
         0, wc.lpszClassName, win_title.c_str(),
         style,
-        CW_USEDEFAULT, CW_USEDEFAULT, initial_settings.window_w, initial_settings.window_h,
+        init_x, init_y, init_w, init_h,
         nullptr, nullptr, instance, nullptr
     );
     if (!hwnd) {
@@ -424,8 +477,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
             idle_frames = 0;
         }
 
+        if (IsIconic(hwnd)) {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 250, QS_ALLINPUT);
+            last_time = std::chrono::steady_clock::now();
+            continue;
+        }
+
         if (g_d3d.occluded && g_d3d.swap_chain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) {
-            Sleep(16);
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 120, QS_ALLINPUT);
+            last_time = std::chrono::steady_clock::now();
             continue;
         }
         g_d3d.occluded = false;
@@ -456,6 +516,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
 
         HRESULT hr = g_d3d.swap_chain->Present(1, 0);
         if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+            icons.shutdown();
+            ImGui_ImplDX11_Shutdown();
+            g_d3d.shutdown();
+            if (g_d3d.create(hwnd)) {
+                icons.init(g_d3d.device.Get(), instance);
+                ImGui_ImplDX11_Init(g_d3d.device.Get(), g_d3d.context.Get());
+                idle_frames = 0;
+                continue;
+            }
             running = false;
             break;
         }
@@ -480,8 +549,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
 
     {
         ub::AppSettings final_settings = ui.settings();
-        int w = 0, h = 0;
-        if (ub::get_normal_window_size(hwnd, w, h)) {
+        int x = 0, y = 0, w = 0, h = 0;
+        if (ub::get_normal_window_rect(hwnd, x, y, w, h)) {
+            final_settings.has_window_pos = true;
+            final_settings.window_x = x;
+            final_settings.window_y = y;
             final_settings.window_w = w;
             final_settings.window_h = h;
         }
@@ -491,6 +563,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
+    g_d3d.shutdown();
 
     DestroyWindow(hwnd);
     UnregisterClassW(wc.lpszClassName, instance);

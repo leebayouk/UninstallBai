@@ -107,9 +107,9 @@ void enumerate_hive(
 
         std::wstring raw_loc = expand_env_w(read_reg_string(item_key.handle, L"InstallLocation"));
         app.install_location = normalize_install_path(wide_to_utf8(raw_loc));
-        app.uninstall_string = wide_to_utf8(uninstall_str);
-        app.quiet_uninstall_string = wide_to_utf8(quiet_uninstall);
-        app.display_icon = wide_to_utf8(read_reg_string(item_key.handle, L"DisplayIcon"));
+        app.uninstall_string = wide_to_utf8(expand_env_w(uninstall_str));
+        app.quiet_uninstall_string = wide_to_utf8(expand_env_w(quiet_uninstall));
+        app.display_icon = wide_to_utf8(expand_env_w(read_reg_string(item_key.handle, L"DisplayIcon")));
         app.estimated_size_kb = read_reg_dword(item_key.handle, L"EstimatedSize", 0);
         app.is_system_component = sys_comp;
         app.is_windows_installer = read_reg_dword(item_key.handle, L"WindowsInstaller", 0) != 0;
@@ -710,9 +710,25 @@ bool launch_uninstaller(const InstalledApp& app, bool quiet, HANDLE* out_process
     std::string cmd_utf8 = (quiet && !app.quiet_uninstall_string.empty())
         ? app.quiet_uninstall_string
         : (!app.uninstall_string.empty() ? app.uninstall_string : app.quiet_uninstall_string);
+
+    // Fallback for Epic Games & Xbox Game Pass titles that omit a direct UninstallString
+    if (cmd_utf8.empty() && app.hive == RegHive::GameLauncher) {
+        if (app.reg_subkey.rfind("Epic\\", 0) == 0) {
+            HINSTANCE res = ShellExecuteW(nullptr, L"open", L"com.epicgames.launcher://apps", nullptr, nullptr, SW_SHOWNORMAL);
+            if (reinterpret_cast<intptr_t>(res) > 32) return true;
+            HINSTANCE fallback = ShellExecuteW(nullptr, L"open", L"ms-settings:appsfeatures", nullptr, nullptr, SW_SHOWNORMAL);
+            return reinterpret_cast<intptr_t>(fallback) > 32;
+        }
+        if (app.reg_subkey.rfind("Xbox\\", 0) == 0) {
+            HINSTANCE res = ShellExecuteW(nullptr, L"open", L"ms-settings:appsfeatures", nullptr, nullptr, SW_SHOWNORMAL);
+            return reinterpret_cast<intptr_t>(res) > 32;
+        }
+    }
     if (cmd_utf8.empty()) return false;
 
-    if (cmd_utf8.rfind("steam://", 0) == 0) {
+    if (cmd_utf8.rfind("steam://", 0) == 0 ||
+        cmd_utf8.rfind("ms-settings:", 0) == 0 ||
+        cmd_utf8.rfind("com.epicgames.launcher://", 0) == 0) {
         HINSTANCE res = ShellExecuteW(nullptr, L"open", utf8_to_wide(cmd_utf8).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         return reinterpret_cast<intptr_t>(res) > 32;
     }
@@ -765,6 +781,7 @@ bool launch_uninstaller(const InstalledApp& app, bool quiet, HANDLE* out_process
         cmd_utf8 = normalize_msi_command(cmd_utf8, quiet);
     }
 
+    cmd_utf8 = quote_unquoted_exe_command(wide_to_utf8(expand_env_w(utf8_to_wide(cmd_utf8))));
     std::wstring cmd = utf8_to_wide(cmd_utf8);
     STARTUPINFOW si{};
     si.cb = sizeof(si);
