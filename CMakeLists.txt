@@ -67,7 +67,6 @@ target_compile_definitions(UninstallBai PRIVATE
     _UNICODE
     NOMINMAX
     WIN32_LEAN_AND_MEAN
-    IMGUI_DISABLE_OBSOLETE_FUNCTIONS
 )
 
 add_executable(UninstallBaiTests
